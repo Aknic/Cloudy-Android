@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Cloudy</string>
+    <string name="playback_notification_channel_name">音乐播放控制</string>
+</resources>
