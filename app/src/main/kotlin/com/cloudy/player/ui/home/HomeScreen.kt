@@ -123,10 +123,11 @@ fun HomeScreen(
   onOpenSettings: (Rect?) -> Unit,
 ) {
   val scope = rememberCoroutineScope()
-  val window = androidx.compose.ui.platform.LocalConfiguration.current
+  val adaptive = com.cloudy.player.ui.visual.LocalAdaptiveMetrics.current
+  val paneWidthDp = adaptive.contentWidth.value
   val columns = when {
-    window.screenWidthDp >= 1100 -> 3
-    window.screenWidthDp >= 640 -> 2
+    paneWidthDp >= 980f -> 3
+    paneWidthDp >= 540f -> 2
     else -> 1
   }
   with(feed) {
@@ -235,32 +236,45 @@ fun HomeScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-      item {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Cloudy",
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = if (profile != null) "你好，${profile.nickname}" else "发现好音乐 · 轻盈聆听",
-              maxLines = 1, overflow = TextOverflow.Ellipsis,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+      if (!adaptive.isLandscapeRail) {
+        item {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Cloudy",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = if (profile != null) "你好，${profile.nickname}" else "发现好音乐 · 轻盈聆听",
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            val settingsRef = remember { BoundsRef() }
+            HeaderActionIcon(
+              icon = Icons.Rounded.Settings,
+              contentDescription = "设置",
+              onPositioned = { settingsRef.rect = it },
+              onClick = { onOpenSettings(settingsRef.rect) },
             )
           }
-          val settingsRef = remember { BoundsRef() }
-          HeaderActionIcon(
-            icon = Icons.Rounded.Settings,
-            contentDescription = "设置",
-            onPositioned = { settingsRef.rect = it },
-            onClick = { onOpenSettings(settingsRef.rect) },
+        }
+      } else {
+        item(key = "landscape_greeting") {
+          Text(
+            text = if (profile != null) "你好，${profile.nickname}" else "发现好音乐 · 轻盈聆听",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
           )
         }
       }
@@ -482,11 +496,34 @@ fun HomeScreen(
               item(key = "sec_charts_hdr") {
                 SectionHeader("官方榜单")
               }
-              items(toplists.take(8), key = { "top_${it.id}" }) { chart ->
-                ToplistRow(
-                  playlist = chart,
-                  onClick = { onOpenPlaylist(chart) },
-                )
+              val charts = toplists.take(8)
+              if (columns >= 2) {
+                items(charts.chunked(2), key = { row -> "top_row_${row.first().id}" }) { row ->
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    row.forEach { chart ->
+                      Box(Modifier.weight(1f)) {
+                        ToplistRow(
+                          playlist = chart,
+                          horizontalPadding = 0.dp,
+                          onClick = { onOpenPlaylist(chart) },
+                        )
+                      }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                  }
+                }
+              } else {
+                items(charts, key = { "top_${it.id}" }) { chart ->
+                  ToplistRow(
+                    playlist = chart,
+                    onClick = { onOpenPlaylist(chart) },
+                  )
+                }
               }
             }
           }
@@ -547,9 +584,10 @@ private fun PlaylistCard(
   playlist: Playlist,
   onClick: () -> Unit,
 ) {
+  val paneWidth = com.cloudy.player.ui.visual.LocalAdaptiveMetrics.current.contentWidth.value
   Column(
     modifier = Modifier
-      .width((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 5).coerceIn(136, 182).dp)
+      .width((paneWidth / 5f).coerceIn(136f, 176f).dp)
       .mochiPressDeform()
       .clickable(onClick = onClick),
     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -577,6 +615,7 @@ private fun PlaylistCard(
 @Composable
 private fun ToplistRow(
   playlist: Playlist,
+  horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
   onClick: () -> Unit,
 ) {
   Row(
@@ -584,7 +623,7 @@ private fun ToplistRow(
       .fillMaxWidth()
       .mochiPressDeform()
       .clickable(onClick = onClick)
-      .padding(horizontal = 16.dp, vertical = 6.dp),
+      .padding(horizontal = horizontalPadding, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     AsyncImage(

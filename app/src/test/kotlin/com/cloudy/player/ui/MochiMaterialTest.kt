@@ -21,7 +21,10 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import ui.feice.mochi.theme.MochiGlassStyle
+import androidx.compose.ui.unit.dp
+import com.cloudy.player.ui.visual.WindowLayoutMode
 import com.cloudy.player.ui.visual.atSpeed
+import com.cloudy.player.ui.visual.computeAdaptiveMetrics
 import androidx.compose.animation.core.SpringSpec
 import ui.feice.mochi.anim.MochiMotionTokens
 import java.io.File
@@ -294,5 +297,38 @@ class MochiMaterialTest {
     )
     assertTrue(clampedMin.translationActiveSp >= 10f)
     assertTrue(clampedMin.romanSp >= 9f)
+  }
+
+  @Test fun adaptiveLayoutCoversFoldableDualScreenTabletAndPortrait() {
+    // Portrait phone (1080x1920 @ 480dpi = 360x640dp) stays docked bottom nav.
+    val phone = computeAdaptiveMetrics(360.dp, 640.dp)
+    assertEquals(WindowLayoutMode.PORTRAIT_BOTTOM, phone.mode)
+    assertEquals(0.dp, phone.sideRailWidth)
+
+    // Portrait foldable (1840x2208 @ 440dpi = 669x803dp, ratio 0.83) stays bottom nav.
+    val portraitFold = computeAdaptiveMetrics(669.dp, 803.dp)
+    assertEquals(WindowLayoutMode.PORTRAIT_BOTTOM, portraitFold.mode)
+
+    // Unfolded foldable (2208x1840 @ 440dpi = 803x669dp, ratio 1.20:1) uses left rail.
+    val fold = computeAdaptiveMetrics(803.dp, 669.dp)
+    assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, fold.mode)
+    assertEquals(96.dp, fold.sideRailWidth)
+    assertTrue(fold.deckAspectRatio >= 1.8f)
+
+    // Dual-screen (2784x1800 @ 440dpi = 1012x655dp, ratio 1.55:1) uses left rail with wider deck.
+    val dual = computeAdaptiveMetrics(1012.dp, 655.dp)
+    assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, dual.mode)
+    assertTrue(dual.deckAspectRatio > fold.deckAspectRatio)
+
+    // Tablet (2560x1600 @ 320dpi = 1280x800dp, ratio 1.60:1) uses wide rail & capped mini-player.
+    val tablet = computeAdaptiveMetrics(1280.dp, 800.dp)
+    assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, tablet.mode)
+    assertEquals(108.dp, tablet.sideRailWidth)
+    assertTrue(tablet.miniPlayerMaxWidth <= 620.dp)
+
+    // Similar ratio at a smaller resolution (e.g. 640x533dp, 1.20:1) also adapts cleanly.
+    val compactRatio = computeAdaptiveMetrics(640.dp, 533.dp)
+    assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, compactRatio.mode)
+    assertEquals(84.dp, compactRatio.sideRailWidth)
   }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -200,9 +201,18 @@ fun SettingsScreen(
     contentColor = MaterialTheme.colorScheme.onSurface,
     topBar = {
       EdgeBar {
-        BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
+        BoxWithConstraints(
+          Modifier.fillMaxWidth().statusBarsPadding(),
+          contentAlignment = Alignment.Center,
+        ) {
           val showTitle = maxWidth >= 410.dp && showSettingsTitle(maxWidth, LocalDensity.current.fontScale)
-          Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+          Row(
+            Modifier
+              .widthIn(max = 820.dp)
+              .fillMaxWidth()
+              .padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             MochiIconButton(onClick = onBack, style = MochiButtonStyle.Text) {
               Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
             }
@@ -232,7 +242,7 @@ fun SettingsScreen(
       )
     }
     MochiBlurCrossfade(activeTab, Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()).fadePage(top = 0.dp),
-      transition = tabTransition, contentAlignment = Alignment.TopStart) { tab ->
+      transition = tabTransition, contentAlignment = Alignment.TopCenter) { tab ->
       val fullMotion = !prefs.powerSaver && prefs.motionLevel == MotionLevel.FULL
       val settingsOverscroll = rememberCloudyOverscrollEffect()
       LazyColumn(
@@ -240,6 +250,7 @@ fun SettingsScreen(
         overscrollEffect = settingsOverscroll,
         flingBehavior = MochiScrollDefaults.flingBehavior(),
         modifier = Modifier
+          .widthIn(max = 820.dp)
           .fillMaxSize()
           .navigationBarsPadding()
           .cloudyShortListBounce(settingsOverscroll, tabScroll[tab]::canScrollAny)

@@ -134,7 +134,8 @@ fun LibraryScreen(
   onPlayTracks: (List<Track>, Int) -> Unit,
 ) {
   val context = LocalContext.current
-  val gridColumns = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 151).coerceIn(3, 9)
+  val adaptive = com.cloudy.player.ui.visual.LocalAdaptiveMetrics.current
+  val gridColumns = (adaptive.contentWidth.value / 154f).toInt().coerceIn(3, 8)
   val scope = rememberCoroutineScope()
 
   val config by multiAccountStore.config.collectAsState()
@@ -408,13 +409,15 @@ fun LibraryScreen(
           fontWeight = FontWeight.Bold,
           modifier = Modifier.weight(1f),
         )
-        val settingsRef = remember { BoundsRef() }
-        HeaderActionIcon(
-          icon = Icons.Rounded.Settings,
-          contentDescription = "设置",
-          onPositioned = { settingsRef.rect = it },
-          onClick = { onOpenSettings(settingsRef.rect) },
-        )
+        if (!adaptive.isLandscapeRail) {
+          val settingsRef = remember { BoundsRef() }
+          HeaderActionIcon(
+            icon = Icons.Rounded.Settings,
+            contentDescription = "设置",
+            onPositioned = { settingsRef.rect = it },
+            onClick = { onOpenSettings(settingsRef.rect) },
+          )
+        }
       }
     }
 
