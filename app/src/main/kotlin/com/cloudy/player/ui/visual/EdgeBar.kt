@@ -1,15 +1,31 @@
 package com.cloudy.player.ui.visual
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.remember
@@ -233,5 +249,220 @@ internal fun ActionPill(
           maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
+  }
+}
+
+private val RailNavLabels = listOf("发现", "搜索", "我的")
+private val RailNavIcons = listOf(
+  Icons.Rounded.Explore,
+  Icons.Rounded.Search,
+  Icons.Rounded.LibraryMusic,
+)
+
+/**
+ * Adaptive left side navigation rail for unfolded foldables (~1.20:1), dual-screen (~1.55:1),
+ * tablets (~1.60:1), and landscape proportions:
+ * - Top: "Cloudy" brand mark
+ * - Upper-middle: 3 vertically stacked navigation pills (发现 / 搜索 / 我的) with sliding indicator
+ * - Bottom: pinned "设置" action button with anchor tracking for GrowPanelOverlay
+ */
+@Composable
+internal fun SideNavigationRail(
+  selected: Int,
+  settingsSelected: Boolean,
+  railWidth: Dp,
+  onSelectTab: (Int) -> Unit,
+  onOpenSettings: (Rect?) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val style = LocalGlassStyle.current
+  val prefs = style.prefs
+  val plainMode = style.kind(GlassPlace.MAIN) == GlassKind.PLAIN
+  val motion = if (prefs.powerSaver) MotionLevel.OFF else prefs.motionLevel
+  val indicatorSpec = when (motion) {
+    MotionLevel.OFF -> snap<Float>()
+    MotionLevel.LITE -> tween(motionMillis(160, prefs.motionSpeed))
+    MotionLevel.FULL -> spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+  }
+  val colorSpec: androidx.compose.animation.core.AnimationSpec<Color> = when (motion) {
+    MotionLevel.OFF -> snap()
+    MotionLevel.LITE -> tween(motionMillis(150, prefs.motionSpeed))
+    MotionLevel.FULL -> tween(motionMillis(240, prefs.motionSpeed), easing = CloudyEase)
+  }
+  val colors = MaterialTheme.colorScheme
+  val hasSelection = !settingsSelected && selected in RailNavLabels.indices
+  val targetIndex = selected.coerceIn(RailNavLabels.indices).toFloat()
+  val animatedIndex by animateFloatAsState(targetIndex, indicatorSpec, label = "railNavIndex")
+  val pillAlpha by animateFloatAsState(if (hasSelection) 1f else 0f, indicatorSpec, label = "railNavPillAlpha")
+  val travelStretch = if (motion == MotionLevel.FULL) (abs(targetIndex - animatedIndex) * 0.12f).coerceIn(0f, 0.14f) else 0f
+
+  val railBg = when {
+    plainMode -> colors.surfaceVariant.copy(alpha = if (style.dark) 0.56f else 0.58f)
+    style.dark -> Color.Black.copy(alpha = 0.22f)
+    else -> Color.White.copy(alpha = 0.34f)
+  }
+  val dividerColor = colors.onSurface.copy(alpha = if (style.dark) 0.14f else 0.10f)
+  val pillFill = when {
+    style.dark -> Color.White.copy(alpha = if (plainMode) 0.24f else 0.20f)
+    plainMode -> Color(0xFFD2DAE9)
+    else -> colors.surface.copy(alpha = 0.78f)
+  }
+  val pillShape = RoundedCornerShape(18.dp)
+  val settingsRef = remember { BoundsRef() }
+
+  Row(
+    modifier = modifier
+      .width(railWidth)
+      .fillMaxHeight()
+      .background(railBg)
+      .testTag("sideNavigationRail"),
+  ) {
+    BoxWithConstraints(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxHeight()
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .padding(horizontal = 10.dp, vertical = 14.dp),
+    ) {
+      val compactHeight = maxHeight < 420.dp
+      val slotHeight = if (compactHeight) 48.dp else 56.dp
+      val slotGap = if (compactHeight) 6.dp else 10.dp
+      val step = slotHeight + slotGap
+
+      Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Text(
+          text = "Cloudy",
+          color = colors.onSurface,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = if (railWidth >= 100.dp) 19.sp else 17.sp,
+          letterSpacing = (-0.4).sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(if (compactHeight) 14.dp else 22.dp))
+
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        ) {
+          if (pillAlpha > 0.01f) {
+            Box(
+              Modifier
+                .offset { IntOffset(0, (step.toPx() * animatedIndex).roundToInt()) }
+                .fillMaxWidth()
+                .height(slotHeight)
+                .graphicsLayer {
+                  alpha = pillAlpha
+                  scaleY = 1f + travelStretch
+                  scaleX = 1f - travelStretch * 0.25f
+                }
+                .clip(pillShape)
+                .background(pillFill),
+            )
+          }
+
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(slotGap),
+          ) {
+            RailNavLabels.forEachIndexed { index, title ->
+              val active = !settingsSelected && selected == index
+              val targetInk = if (active) {
+                lerp(colors.primary, if (style.dark) Color.White else colors.onSurface, 0.18f)
+              } else {
+                colors.onSurface.copy(alpha = 0.78f)
+              }
+              val ink by animateColorAsState(targetInk, colorSpec, label = "railInk_$index")
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(slotHeight)
+                  .clip(pillShape)
+                  .semantics { contentDescription = title }
+                  .selectable(
+                    selected = active,
+                    role = Role.Tab,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { onSelectTab(index) },
+                  ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+              ) {
+                Icon(
+                  imageVector = RailNavIcons[index],
+                  contentDescription = null,
+                  tint = ink,
+                  modifier = Modifier.size(if (compactHeight) 20.dp else 22.dp),
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                  text = title,
+                  color = ink,
+                  fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                  fontSize = 11.sp,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        val settingsInk by animateColorAsState(
+          targetValue = if (settingsSelected) {
+            lerp(colors.primary, if (style.dark) Color.White else colors.onSurface, 0.18f)
+          } else {
+            colors.onSurface.copy(alpha = 0.78f)
+          },
+          animationSpec = colorSpec,
+          label = "railSettingsInk",
+        )
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(slotHeight)
+            .onGloballyPositioned { settingsRef.rect = it.boundsInWindow() }
+            .clip(pillShape)
+            .background(if (settingsSelected) pillFill else Color.Transparent)
+            .semantics { contentDescription = "设置" }
+            .clickable(
+              role = Role.Button,
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = { onOpenSettings(settingsRef.rect) },
+            ),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Settings,
+            contentDescription = null,
+            tint = settingsInk,
+            modifier = Modifier.size(if (compactHeight) 20.dp else 22.dp),
+          )
+          Spacer(Modifier.height(2.dp))
+          Text(
+            text = "设置",
+            color = settingsInk,
+            fontWeight = if (settingsSelected) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 11.sp,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+    Box(
+      Modifier
+        .width(1.dp)
+        .fillMaxHeight()
+        .background(dividerColor),
+    )
   }
 }

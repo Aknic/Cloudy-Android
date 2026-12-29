@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -183,9 +184,18 @@ fun SettingsScreen(
     contentColor = MaterialTheme.colorScheme.onSurface,
     topBar = {
       EdgeBar {
-        BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
+        BoxWithConstraints(
+          Modifier.fillMaxWidth().statusBarsPadding(),
+          contentAlignment = Alignment.Center,
+        ) {
           val showTitle = maxWidth >= 410.dp && showSettingsTitle(maxWidth, LocalDensity.current.fontScale)
-          Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+          Row(
+            Modifier
+              .widthIn(max = 820.dp)
+              .fillMaxWidth()
+              .padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             IconButton(onClick = onBack) {
               Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
             }
@@ -200,17 +210,18 @@ fun SettingsScreen(
     },
   ) { innerPadding ->
     MovingPage(activeTab, Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()).fadePage(top = 0.dp), order = { it }) { tab ->
-      LazyColumn(
-        state = tabScroll[tab],
-        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-        contentPadding = PaddingValues(
-          start = 16.dp,
-          end = 16.dp,
-          top = 12.dp,
-          bottom = 24.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-      ) {
+      Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+          state = tabScroll[tab],
+          modifier = Modifier.widthIn(max = 820.dp).fillMaxSize().navigationBarsPadding(),
+          contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = 24.dp,
+          ),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         when (tab) {
           0 -> {
             // === 外观：主题 / 背景 / 材质 / 动效 / 文字 ===
@@ -1024,6 +1035,7 @@ fun SettingsScreen(
               .fillMaxWidth()
               .padding(top = 6.dp, bottom = 4.dp),
           )
+        }
         }
       }
     }

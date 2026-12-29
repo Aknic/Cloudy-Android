@@ -44,6 +44,7 @@ import com.cloudy.player.ui.components.SLEEVE_RATIO
 import com.cloudy.player.ui.visual.BoundsRef
 import com.cloudy.player.ui.visual.GlassMenu
 import com.cloudy.player.ui.visual.GlassSurface
+import com.cloudy.player.ui.visual.LocalAdaptiveMetrics
 import com.cloudy.player.ui.visual.LocalGlassStyle
 import com.cloudy.player.ui.visual.motionMillis
 import kotlinx.coroutines.ensureActive
@@ -64,13 +65,22 @@ internal const val DECK_ASPECT_RATIO = 3f / 2f
 internal fun deckMinHeight(pageCount: Int, fontScale: Float): Dp =
   maxOf((156 * fontScale.coerceAtLeast(1f)).dp, (20 * (pageCount + 1) + 12).dp)
 
-internal fun deckHeight(pageCount: Int, fontScale: Float, sheetWidth: Dp = 305.dp): Dp {
-  val ratioHeight = if (sheetWidth > 0.dp) sheetWidth / DECK_ASPECT_RATIO else 0.dp
+internal fun deckHeight(
+  pageCount: Int,
+  fontScale: Float,
+  sheetWidth: Dp = 305.dp,
+  aspectRatio: Float = DECK_ASPECT_RATIO,
+): Dp {
+  val ratioHeight = if (sheetWidth > 0.dp) sheetWidth / aspectRatio.coerceAtLeast(1.1f) else 0.dp
   return maxOf(ratioHeight, deckMinHeight(pageCount, fontScale))
 }
 
-internal fun deckScale(width: Int, height: Int, pages: Int, fontScale: Float): Float {
+internal fun deckScale(width: Int, height: Int, pages: Int, fontScale: Float, landscapeRail: Boolean = false): Float {
   if (minOf(width, height) < 600) return 1f
+  if (landscapeRail) {
+    // Keep crisp, proportional editorial typography inside wide foldable/tablet calendars.
+    return (minOf(width, height) / 680f).coerceIn(1f, 1.16f)
+  }
   // Keep a generous 3:2 hero presence on tablets while leaving room below for recommendations.
   val target = height * if (width > height) .34f else .28f
   val base = deckHeight(pages, fontScale).value + if (pages > 1) 8f else 0f
@@ -80,8 +90,9 @@ internal fun deckScale(width: Int, height: Int, pages: Int, fontScale: Float): F
 @Composable
 internal fun CalendarFrame(pages: Int, content: @Composable () -> Unit) {
   val window = androidx.compose.ui.platform.LocalConfiguration.current
+  val adaptive = LocalAdaptiveMetrics.current
   val density = LocalDensity.current
-  val factor = deckScale(window.screenWidthDp, window.screenHeightDp, pages, density.fontScale)
+  val factor = deckScale(window.screenWidthDp, window.screenHeightDp, pages, density.fontScale, adaptive.isLandscapeRail)
   val scaled = remember(density, factor) {
     if (factor == 1f) density else androidx.compose.ui.unit.Density(density.density * factor, density.fontScale)
   }
@@ -304,19 +315,29 @@ fun CalendarDeck(
       onRadar = { radarIndex = it }, fmMode = feed.fmMode, onRefreshFm = onRefreshFm)
   }
 
+  val adaptive = LocalAdaptiveMetrics.current
   BoxWithConstraints(
-    modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    modifier.fillMaxWidth().padding(horizontal = if (adaptive.isLandscapeRail) 16.dp else 12.dp),
     contentAlignment = Alignment.TopCenter,
   ) {
     val railWidth = 44.dp
     val railOverlap = 33.dp
-    val frameScale = deckScale(window.screenWidthDp, window.screenHeightDp, pages.size, density.fontScale)
+    val frameScale = deckScale(window.screenWidthDp, window.screenHeightDp, pages.size, density.fontScale, adaptive.isLandscapeRail)
     val viewportHeight = window.screenHeightDp / frameScale
-    val maxSheetHeight = (viewportHeight * if (window.screenWidthDp > window.screenHeightDp) 0.56f else 0.44f).dp
-    val maxDeckWidth = maxSheetHeight * DECK_ASPECT_RATIO + railOverlap
+    val aspect = if (adaptive.isLandscapeRail) adaptive.deckAspectRatio else DECK_ASPECT_RATIO
+    val maxSheetHeight = if (adaptive.isLandscapeRail) {
+      (viewportHeight * adaptive.deckMaxHeightFraction).dp
+    } else {
+      (viewportHeight * if (window.screenWidthDp > window.screenHeightDp) 0.56f else 0.44f).dp
+    }
+    val maxDeckWidth = if (adaptive.isLandscapeRail) {
+      minOf(adaptive.deckMaxWidth / frameScale, maxSheetHeight * aspect + railOverlap)
+    } else {
+      maxSheetHeight * aspect + railOverlap
+    }
     val deckWidth = minOf(maxWidth, maxDeckWidth)
     val sheetWidth = (deckWidth - railOverlap).coerceAtLeast(180.dp)
-    val height = deckHeight(pages.size, density.fontScale, sheetWidth)
+    val height = deckHeight(pages.size, density.fontScale, sheetWidth, aspect)
     val drag = if (pages.size < 2) Modifier else Modifier.pointerInput(front, pages, height, motionLevel, speed) {
       awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false)
@@ -490,7 +511,7 @@ private fun Sheet(
         drawCircle(Color(0xFF101524).copy(0.82f), 2.dp.toPx(), point)
       }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 16.dp, end = 5.dp, top = 20.dp, bottom = 10.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 18.dp, end = 8.dp, top = 20.dp, bottom = 10.dp)) {
       val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
       val compact = maxWidth < 260.dp || scale > 1.15f
       val week = page == DeckPageId.WEEK
@@ -502,8 +523,9 @@ private fun Sheet(
       val artWidth = side * SLEEVE_RATIO
       val textWidth = maxWidth - artWidth - 6.dp
       val titleSize = when {
-        page == DeckPageId.QQ_DAILY -> (textWidth.value / scale / 5.9f).coerceIn(15f, 24f).sp
+        page == DeckPageId.QQ_DAILY -> (textWidth.value / scale / 5.9f).coerceIn(15f, 26f).sp
         compact -> 18.sp
+        maxWidth >= 460.dp -> 27.sp
         maxWidth >= 360.dp -> 24.sp
         else -> 21.sp
       }

@@ -23,9 +23,10 @@ internal fun splitHours(end: java.time.ZonedDateTime, duration: Long, emit: (Loc
 }
 
 internal class ListeningWeek(context: Context) {
-  private val db = object : android.database.sqlite.SQLiteOpenHelper(context,"listening.db",null,1) {
+  private val db = object : android.database.sqlite.SQLiteOpenHelper(context, "listening.db", null, 2) {
     override fun onCreate(db: android.database.sqlite.SQLiteDatabase) {
       db.execSQL("CREATE TABLE listens(day TEXT,h INTEGER,k TEXT,ms INTEGER,n INTEGER,song TEXT,PRIMARY KEY(day,h,k))")
+      db.execSQL("CREATE TABLE IF NOT EXISTS recent_plays(k TEXT PRIMARY KEY,song TEXT,played_at INTEGER)")
       val old = context.getSharedPreferences("listening_week", Context.MODE_PRIVATE)
       val start = old.getString("week",null)?.let { LocalDate.parse(it) } ?: return
       for (i in 0..6) {
@@ -33,7 +34,15 @@ internal class ListeningWeek(context: Context) {
         if (duration > 0) db.execSQL("INSERT INTO listens VALUES(?,-1,'',?,0,NULL)",arrayOf<Any>(start.plusDays(i.toLong()).toString(),duration))
       }
     }
-    override fun onUpgrade(db: android.database.sqlite.SQLiteDatabase, oldVersion:Int, newVersion:Int) = Unit
+    override fun onUpgrade(db: android.database.sqlite.SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+      if (oldVersion < 2) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS recent_plays(k TEXT PRIMARY KEY,song TEXT,played_at INTEGER)")
+      }
+    }
+    override fun onDowngrade(db: android.database.sqlite.SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+      // Preserve shared listening history across Cloudy (main) and Cloudy Mochi (mochi) overwrites.
+      db.execSQL("CREATE TABLE IF NOT EXISTS recent_plays(k TEXT PRIMARY KEY,song TEXT,played_at INTEGER)")
+    }
   }
   private val worker = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)
   private val scope = kotlinx.coroutines.CoroutineScope(worker + kotlinx.coroutines.SupervisorJob())

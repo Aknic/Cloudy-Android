@@ -28,15 +28,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -126,6 +129,9 @@ import com.cloudy.player.ui.visual.CloudyEase
 import com.cloudy.player.ui.visual.CloudyGrowDialog
 import com.cloudy.player.ui.visual.CompactTabs
 import com.cloudy.player.ui.visual.EdgeBar
+import com.cloudy.player.ui.visual.LocalAdaptiveMetrics
+import com.cloudy.player.ui.visual.SideNavigationRail
+import com.cloudy.player.ui.visual.computeAdaptiveMetrics
 import com.cloudy.player.ui.visual.GlassBackdrop
 import com.cloudy.player.ui.visual.GlassPlace
 import com.cloudy.player.ui.visual.GlassSource
@@ -398,37 +404,81 @@ fun CloudyApp(app: CloudyApplication) {
       ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
           val density = LocalDensity.current
+          val adaptive = remember(maxWidth, maxHeight) { computeAdaptiveMetrics(maxWidth, maxHeight) }
           val currentTrack = playback.currentTrack
-          val sharedBar = currentTrack != null && canShareBar(maxWidth, density.fontScale)
+          val useSideRail = adaptive.isLandscapeRail
+          val sharedBar = !useSideRail && currentTrack != null && canShareBar(maxWidth, density.fontScale)
           var navBarHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
           var miniBarHeightPx by remember { mutableIntStateOf(with(density) { 54.dp.roundToPx() }) }
 
           val navBarHeightDp = with(density) { navBarHeightPx.toDp() }
           val miniBarHeightDp = with(density) { miniBarHeightPx.toDp() }
           val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-          val bottomScrollInset = navBarHeightDp + if (currentTrack != null && !sharedBar) miniBarHeightDp + 6.dp else 0.dp
+          val navBottomInsetDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+          val bottomScrollInset = when {
+            useSideRail -> navBottomInsetDp + if (currentTrack != null) miniBarHeightDp + 22.dp else 12.dp
+            else -> navBarHeightDp + if (currentTrack != null && !sharedBar) miniBarHeightDp + 6.dp else 0.dp
+          }
 
-          // Layer 1 + 2: Wallpaper + Full-height scrolling pages (only recorded into pageScene
-          // when MiniPlayer is visible on screen, saving a full-screen GPU pass otherwise).
-          Box(Modifier.fillMaxSize().recordGlass(if (needsPageScene) pageScene else null)) {
-            GlassBackdrop(background, playback.currentTrack?.coverUrl(600), playback.coverPalette)
+          val selectMainTab: (Int) -> Unit = { tab ->
+            if (openPlaylist != null || currentPage != null || prefs.powerSaver || prefs.motionLevel == MotionLevel.OFF) {
+              pager.requestScrollToPage(tab)
+            } else {
+              catalogScope.launch {
+                val duration = if (prefs.motionLevel == MotionLevel.LITE) 180 else 320
+                pager.animateScrollToPage(tab, animationSpec = tween(motionMillis(duration, prefs.motionSpeed), easing = CloudyEase))
+              }
+            }
+            catalog.pages.clear()
+            openPlaylist = null
+            showSettings = false
+          }
 
-            CompositionLocalProvider(LocalBottomContentPadding provides bottomScrollInset) {
-              // Single combined Offscreen fade layer (avoids nested double Offscreen FBOs).
-              val bottomTransparentBand = (navBarHeightDp - 12.dp).coerceAtLeast(0.dp)
-              val topFadeOffset = if (openPlaylist == null && currentPage == null) statusTopDp else null
-              MovingPage(
-                page = MainScreen(openPlaylist, currentPage),
-                modifier = Modifier
-                  .fillMaxSize()
-                  .fadePage(
-                    top = topFadeOffset,
-                    bottom = bottomTransparentBand,
-                    span = 12.dp,
-                    bottomSpan = if (currentTrack != null && !sharedBar) 46.dp else 52.dp,
-                  ),
-                order = { it.catalog?.let { page -> PANEL + page.depth } ?: if (it.playlist != null) PANEL else 0 },
-              ) { screen ->
+          // Layer 1 + 2: Wallpaper + (optional Left Side Rail) + Full-height scrolling pages
+          // (recorded into pageScene when MiniPlayer is visible for pixel-accurate refraction).
+          CompositionLocalProvider(
+            LocalAdaptiveMetrics provides adaptive,
+            LocalBottomContentPadding provides bottomScrollInset,
+          ) {
+            Box(Modifier.fillMaxSize().recordGlass(if (needsPageScene) pageScene else null)) {
+              GlassBackdrop(background, playback.currentTrack?.coverUrl(600), playback.coverPalette)
+
+              Row(Modifier.fillMaxSize()) {
+                if (useSideRail) {
+                  SideNavigationRail(
+                    selected = if (showSettings || currentPage != null || openPlaylist != null) -1 else selectedTab,
+                    settingsSelected = showSettings,
+                    railWidth = adaptive.sideRailWidth,
+                    onSelectTab = selectMainTab,
+                    onOpenSettings = { anchor -> openSettingsAt(0, anchor) },
+                  )
+                }
+
+                // Single combined Offscreen fade layer (avoids nested double Offscreen FBOs).
+                val bottomTransparentBand = if (useSideRail) {
+                  (navBottomInsetDp - 4.dp).coerceAtLeast(0.dp)
+                } else {
+                  (navBarHeightDp - 12.dp).coerceAtLeast(0.dp)
+                }
+                val bottomFeatherSpan = when {
+                  useSideRail -> if (currentTrack != null) 28.dp else 20.dp
+                  currentTrack != null && !sharedBar -> 46.dp
+                  else -> 52.dp
+                }
+                val topFadeOffset = if (openPlaylist == null && currentPage == null) statusTopDp else null
+                MovingPage(
+                  page = MainScreen(openPlaylist, currentPage),
+                  modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .fadePage(
+                      top = topFadeOffset,
+                      bottom = bottomTransparentBand,
+                      span = 12.dp,
+                      bottomSpan = bottomFeatherSpan,
+                    ),
+                  order = { it.catalog?.let { page -> PANEL + page.depth } ?: if (it.playlist != null) PANEL else 0 },
+                ) { screen ->
                 if (screen.catalog != null) {
                   CatalogScreen(screen.catalog, playback.currentTrack?.id, backFromCatalog)
                 } else if (screen.playlist != null) {
@@ -519,7 +569,7 @@ fun CloudyApp(app: CloudyApplication) {
             }
           }
 
-          // Layer 3: Translucent floating mini-player + borderless bottom navigation overlay
+          // Layer 3: Translucent floating mini-player (+ borderless bottom nav in portrait mode)
           val playerBar: @Composable (Track) -> Unit = { track ->
             MiniPlayerBar(
               source = if (sampleBar) pageScene else background,
@@ -538,7 +588,7 @@ fun CloudyApp(app: CloudyApplication) {
               isBuffering = playback.isBuffering,
               positionFlow = positionFlow,
               durationMs = playback.durationMs,
-              prefs = prefs,
+              prefs = if (useSideRail) prefs.copy(barFloating = true) else prefs,
               onClick = { showNowPlaying = true },
               onTogglePlayPause = { app.playerController.togglePlayPause() },
               onNext = { app.playerController.playNext() },
@@ -550,22 +600,29 @@ fun CloudyApp(app: CloudyApplication) {
               labels = listOf("发现", "搜索", "我的"),
               selected = if (showSettings || currentPage != null || openPlaylist != null) -1 else selectedTab,
               modifier = bounds,
-            ) { tab ->
-              if (openPlaylist != null || currentPage != null || prefs.powerSaver || prefs.motionLevel == MotionLevel.OFF) {
-                pager.requestScrollToPage(tab)
-              } else {
-                catalogScope.launch {
-                  val duration = if (prefs.motionLevel == MotionLevel.LITE) 180 else 320
-                  pager.animateScrollToPage(tab, animationSpec = tween(motionMillis(duration, prefs.motionSpeed), easing = CloudyEase))
-                }
-              }
-              catalog.pages.clear()
-              openPlaylist = null
-              showSettings = false
-            }
+              onSelect = selectMainTab,
+            )
           }
 
-          if (sharedBar) {
+          if (useSideRail) {
+            if (currentTrack != null) {
+              Row(Modifier.fillMaxSize()) {
+                Spacer(Modifier.width(adaptive.sideRailWidth))
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                  Box(
+                    Modifier
+                      .align(Alignment.BottomCenter)
+                      .navigationBarsPadding()
+                      .padding(horizontal = 16.dp, vertical = 10.dp)
+                      .widthIn(max = adaptive.miniPlayerMaxWidth)
+                      .fillMaxWidth(),
+                  ) {
+                    playerBar(currentTrack)
+                  }
+                }
+              }
+            }
+          } else if (sharedBar) {
             Box(
               Modifier
                 .fillMaxWidth()
@@ -608,8 +665,9 @@ fun CloudyApp(app: CloudyApplication) {
               hostState = snackbarHostState,
               modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = bottomScrollInset + 8.dp),
+                .padding(start = adaptive.sideRailWidth, bottom = bottomScrollInset + 8.dp),
             )
+          }
           }
         }
 
