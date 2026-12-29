@@ -241,14 +241,21 @@ internal fun SideNavigationRail(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Text(
-          text = "Cloudy",
-          color = colors.onSurface,
-          fontWeight = FontWeight.ExtraBold,
-          fontSize = if (railWidth >= 100.dp) 19.sp else 17.sp,
-          letterSpacing = (-0.4).sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+        val useRowBrand = railWidth >= 118.dp
+        CloudyBrandLockup(
+          iconSize = when {
+            railWidth >= 134.dp -> 25.dp
+            useRowBrand -> 22.dp
+            else -> 26.dp
+          },
+          textSize = when {
+            railWidth >= 134.dp -> 28.sp
+            useRowBrand -> 25.sp
+            else -> 22.sp
+          },
+          spacing = if (useRowBrand) 6.dp else 2.dp,
+          stacked = !useRowBrand,
+          textColor = colors.onSurface,
         )
         Spacer(Modifier.height(if (compactHeight) 14.dp else 22.dp))
 

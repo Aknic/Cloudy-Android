@@ -82,11 +82,8 @@ internal fun deckHeight(
 }
 
 internal fun deckScale(width: Int, height: Int, pages: Int, fontScale: Float, landscapeRail: Boolean = false): Float {
+  if (landscapeRail) return 1f
   if (minOf(width, height) < 600) return 1f
-  if (landscapeRail) {
-    // Keep crisp, proportional editorial typography inside wide foldable/tablet calendars.
-    return (minOf(width, height) / 680f).coerceIn(1f, 1.16f)
-  }
   // Keep a generous 3:2 hero presence on tablets while leaving room below for recommendations.
   val target = height * if (width > height) .34f else .28f
   val base = deckHeight(pages, fontScale).value + if (pages > 1) 8f else 0f
@@ -322,28 +319,33 @@ fun CalendarDeck(
   }
 
   val adaptive = LocalAdaptiveMetrics.current
+  val isRail = adaptive.isLandscapeRail
   BoxWithConstraints(
-    modifier.fillMaxWidth().padding(horizontal = if (adaptive.isLandscapeRail) 16.dp else 12.dp),
+    modifier.fillMaxWidth().padding(horizontal = if (isRail) 16.dp else 12.dp),
     contentAlignment = Alignment.TopCenter,
   ) {
-    val railWidth = 44.dp
-    val railOverlap = 33.dp
-    val frameScale = deckScale(window.screenWidthDp, window.screenHeightDp, pages.size, density.fontScale, adaptive.isLandscapeRail)
+    val railWidth = if (isRail) 44.dp else 44.dp
+    val railOverlap = if (isRail) 31.dp else 33.dp
+    val frameScale = deckScale(window.screenWidthDp, window.screenHeightDp, pages.size, density.fontScale, isRail)
     val viewportHeight = window.screenHeightDp / frameScale
-    val aspect = if (adaptive.isLandscapeRail) adaptive.deckAspectRatio else DECK_ASPECT_RATIO
-    val maxSheetHeight = if (adaptive.isLandscapeRail) {
-      (viewportHeight * adaptive.deckMaxHeightFraction).dp
+    val aspect = if (isRail) adaptive.deckAspectRatio else DECK_ASPECT_RATIO
+    // In landscape rail mode, align flush left-to-right with the content cards below
+    // and adopt an elongated panoramic banner proportion inspired by Cloudy desktop.
+    val deckWidth = if (isRail) {
+      maxWidth
     } else {
-      (viewportHeight * if (window.screenWidthDp > window.screenHeightDp) 0.56f else 0.44f).dp
+      val maxSheetHeight = (viewportHeight * if (window.screenWidthDp > window.screenHeightDp) 0.56f else 0.44f).dp
+      minOf(maxWidth, maxSheetHeight * aspect + railOverlap)
     }
-    val maxDeckWidth = if (adaptive.isLandscapeRail) {
-      minOf(adaptive.deckMaxWidth / frameScale, maxSheetHeight * aspect + railOverlap)
-    } else {
-      maxSheetHeight * aspect + railOverlap
-    }
-    val deckWidth = minOf(maxWidth, maxDeckWidth)
     val sheetWidth = (deckWidth - railOverlap).coerceAtLeast(180.dp)
-    val height = deckHeight(pages.size, density.fontScale, sheetWidth, aspect)
+    val rawHeight = deckHeight(pages.size, density.fontScale, sheetWidth, aspect)
+    val height = if (isRail) {
+      val minStrip = maxOf(deckMinHeight(pages.size, density.fontScale), 196.dp)
+      val maxStrip = (viewportHeight * adaptive.deckMaxHeightFraction).coerceIn(210f, 246f).dp
+      rawHeight.coerceIn(minStrip, maxOf(minStrip, maxStrip))
+    } else {
+      rawHeight
+    }
     val drag = if (pages.size < 2) Modifier else Modifier.pointerInput(front, pages, height, motionLevel, speed) {
       awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false)
@@ -393,6 +395,8 @@ fun CalendarDeck(
 
     Box(Modifier.width(deckWidth).height(height + if (pages.size > 1) 8.dp else 0.dp)) {
       val bookmarkShape = MochiRoundedRectangle(6.dp)
+      val inactiveTabWidth = railWidth - 4.dp
+      val tabStartInset = (railWidth - railOverlap).coerceAtLeast(10.dp)
       Column(Modifier.align(Alignment.TopEnd).width(railWidth).height(height).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.End) {
         pages.forEach { page ->
@@ -400,20 +404,20 @@ fun CalendarDeck(
           val color by animateColorAsState(if (active) lerp(deckPageTint(page, MaterialTheme.colorScheme.primary), Color.Black, 0.15f)
             else MaterialTheme.colorScheme.onSurface.copy(0.09f), tween(if (animated) motionMillis(95, speed) else 0), label = "bookmark")
           val bookmarkGlow = rememberMochiGlowState()
-          Box(Modifier.weight(1f).width(if (active) railWidth else 40.dp)
+          Box(Modifier.weight(1f).width(if (active) railWidth else inactiveTabWidth)
             .mochiPressDeform()
             .clip(bookmarkShape).background(color)
             .mochiPressGlow(bookmarkGlow, bookmarkShape)
             .clickable(role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null) { settle(page) }
-            .semantics { contentDescription = "翻到${page.label}" }.padding(start = 10.dp),
+            .semantics { contentDescription = "翻到${page.label}" }.padding(start = tabStartInset, end = 2.dp),
             contentAlignment = Alignment.Center) {
             Text(page.shortLabel, color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-              fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+              fontSize = if (isRail) 10.5.sp else 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
           }
         }
         val editBookmarkRef = remember { BoundsRef() }
         val editGlow = rememberMochiGlowState()
-        Box(Modifier.weight(1f).width(40.dp)
+        Box(Modifier.weight(1f).width(inactiveTabWidth)
           .onGloballyPositioned { editBookmarkRef.rect = it.boundsInWindow() }
           .mochiPressDeform()
           .clip(bookmarkShape)
@@ -422,7 +426,7 @@ fun CalendarDeck(
           .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null) {
             onOpenHomeCustomize(editBookmarkRef.rect)
           }
-          .padding(start = 10.dp), contentAlignment = Alignment.Center) {
+          .padding(start = tabStartInset, end = 2.dp), contentAlignment = Alignment.Center) {
           Icon(Icons.Rounded.Settings, "编辑台历", Modifier.size(14.dp))
         }
       }
@@ -484,6 +488,7 @@ private fun Sheet(
   }
   val today = LocalDate.now()
   val date = remember(today) { today.format(DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA)) }
+  val fullDate = remember(today) { today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)) }
   val stamp = remember(today) { today.dayOfMonth.toString().padStart(2, '0') }
   val stampPaint = if (page == DeckPageId.DAILY || page == DeckPageId.QQ_DAILY) remember {
     android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -497,6 +502,13 @@ private fun Sheet(
     else -> null
   } ?: page.label
   val count = tracks.size.takeIf { it > 0 } ?: list?.trackCount ?: 0
+  val artistSummary = remember(tracks) {
+    tracks.asSequence()
+      .mapNotNull { it.artists.firstOrNull()?.name?.trim()?.takeIf(String::isNotEmpty) }
+      .distinct()
+      .take(3)
+      .joinToString("、")
+  }
   val caption = when {
     login -> "登录后查看"
     page == DeckPageId.WEEK -> "本周 ${days.sum() / 60000} 分钟"
@@ -505,15 +517,32 @@ private fun Sheet(
     count > 0 -> "$count 首歌曲"
     else -> "每日更新"
   }
+  val wideCaption = when {
+    login || page == DeckPageId.WEEK || page == DeckPageId.FM ||
+      page == DeckPageId.CHARTS || page == DeckPageId.DISCOVERY -> caption
+    artistSummary.isNotEmpty() && count > 0 -> "$artistSummary 等 $count 首"
+    else -> caption
+  }
   val heading = if (page == DeckPageId.STYLE && title != page.label) page.label else date
+  val wideHeading = when {
+    page == DeckPageId.STYLE && title != page.label -> page.label
+    page == DeckPageId.DAILY -> "$fullDate · 每天 6:00 更新"
+    else -> fullDate
+  }
   GlassSurface(Modifier.fillMaxSize().shadow(4.dp, shape).clip(shape).clickable(onClick = open),
     corner = 18.dp, elevation = 0.dp, darkGlass = true) {
     Canvas(Modifier.fillMaxSize()) {
       drawRect(Brush.horizontalGradient(listOf(lerp(Color(0xFF1A2032), tint, 0.28f).copy(0.88f),
         lerp(Color(0xFF354060), tint, 0.43f).copy(0.84f))))
+      val panoramicCanvas = size.width >= size.height * 2.2f
       stampPaint?.let { paint ->
-        paint.textSize = size.height * .88f
-        drawContext.canvas.nativeCanvas.drawText(stamp, size.width * .19f, size.height * 1.24f, paint)
+        paint.textSize = size.height * if (panoramicCanvas) .96f else .88f
+        drawContext.canvas.nativeCanvas.drawText(
+          stamp,
+          size.width * if (panoramicCanvas) .39f else .19f,
+          size.height * if (panoramicCanvas) 1.18f else 1.24f,
+          paint,
+        )
       }
       val center = Offset(size.width * 0.80f, size.height * 0.54f)
       for (i in 3..12) drawCircle(Color.White.copy(0.045f), size.height * i / 10, center,
@@ -526,25 +555,36 @@ private fun Sheet(
         drawCircle(Color(0xFF101524).copy(0.82f), 2.dp.toPx(), point)
       }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().padding(start = 18.dp, end = 8.dp, top = 20.dp, bottom = 10.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+      val panoramic = maxWidth >= 460.dp
+      val hStart = if (panoramic) 28.dp else 16.dp
+      val hEnd = if (panoramic) 22.dp else 6.dp
+      val vTop = if (panoramic) 24.dp else 20.dp
+      val vBottom = if (panoramic) 14.dp else 10.dp
+      val innerW = (maxWidth - hStart - hEnd).coerceAtLeast(120.dp)
+      val innerH = (maxHeight - vTop - vBottom).coerceAtLeast(100.dp)
       val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-      val compact = maxWidth < 260.dp || scale > 1.15f
+      val compact = innerW < 260.dp || scale > 1.15f
       val week = page == DeckPageId.WEEK
       val style = page == DeckPageId.STYLE && !login
       val fm = page == DeckPageId.FM && !login
       val radar = page == DeckPageId.RADAR && !login
-      val minText = minOf(maxWidth * .50f, 104.dp * scale)
-      val side = minOf(maxHeight * .95f, (maxWidth - minText) / SLEEVE_RATIO, maxWidth * .51f)
+      val minText = minOf(innerW * .50f, 104.dp * scale)
+      val side = if (panoramic) {
+        minOf(innerH * .86f, 168.dp, (innerW - 220.dp).coerceAtLeast(100.dp) / SLEEVE_RATIO)
+      } else {
+        minOf(innerH * .95f, (innerW - minText) / SLEEVE_RATIO, innerW * .51f)
+      }
       val artWidth = side * SLEEVE_RATIO
-      val textWidth = maxWidth - artWidth - 6.dp
+      val textWidth = innerW - artWidth - if (panoramic) 20.dp else 6.dp
       val titleSize = when {
-        page == DeckPageId.QQ_DAILY -> (textWidth.value / scale / 5.9f).coerceIn(15f, 26f).sp
+        page == DeckPageId.QQ_DAILY -> (textWidth.value / scale / 5.9f).coerceIn(15f, 28f).sp
         compact -> 18.sp
-        maxWidth >= 460.dp -> 27.sp
-        maxWidth >= 360.dp -> 24.sp
+        panoramic -> 30.sp
+        innerW >= 360.dp -> 24.sp
         else -> 21.sp
       }
-      val textHeight = minOf(maxHeight, maxOf(side, 118.dp * scale))
+      val textHeight = minOf(innerH, maxOf(side, 118.dp * scale))
       val action = when {
         login -> "登录"
         week -> "查看周报"
@@ -560,20 +600,24 @@ private fun Sheet(
         tracks.isEmpty() && !fm && !style -> Icons.Rounded.ChevronRight
         else -> Icons.Rounded.PlayArrow
       }
-      Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).height(textHeight).padding(end = 6.dp),
+      Row(
+        Modifier.fillMaxSize().padding(start = hStart, end = hEnd, top = vTop, bottom = vBottom),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1f).height(textHeight).padding(end = if (panoramic) 20.dp else 6.dp),
           verticalArrangement = Arrangement.SpaceBetween) {
-          Text(heading, color = Color.White.copy(.74f), fontSize = if (compact) 10.sp else 11.sp,
-            lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(if (panoramic) wideHeading else heading, color = Color.White.copy(.74f),
+            fontSize = if (panoramic) 12.sp else if (compact) 10.sp else 11.sp,
+            lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
           Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
             Text(title, color = Color.White, fontWeight = FontWeight.Bold,
               fontSize = titleSize,
-              lineHeight = if (compact) 21.sp else 26.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(caption, Modifier.padding(top = 3.dp), color = Color.White.copy(.78f),
-              fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              lineHeight = if (panoramic) 34.sp else if (compact) 21.sp else 26.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (panoramic) wideCaption else caption, Modifier.padding(top = if (panoramic) 5.dp else 3.dp), color = Color.White.copy(.80f),
+              fontSize = if (panoramic) 13.sp else 12.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            val iconOnly = style || fm || radar || compact || (action.length > 2 && textWidth < 100.dp * scale)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (panoramic) 8.dp else 5.dp)) {
+            val iconOnly = !panoramic && (style || fm || radar || compact || (action.length > 2 && textWidth < 100.dp * scale))
             val playButton = !week && !login && (playing || style || fm || tracks.isNotEmpty())
             val ink = if (playButton) Color(0xFF1C1C20) else Color.White
             val actionGlow = rememberMochiGlowState()
@@ -582,11 +626,12 @@ private fun Sheet(
               .clip(MochiCapsule).background(if (playButton) Color.White else Color.White.copy(.15f))
               .mochiPressGlow(actionGlow, MochiCapsule)
               .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onAction)
-              .height(36.dp).then(if (iconOnly) Modifier.width(36.dp) else Modifier.padding(start = 8.dp, end = 12.dp)),
+              .height(if (panoramic) 38.dp else 36.dp)
+              .then(if (iconOnly) Modifier.width(36.dp) else Modifier.padding(start = if (panoramic) 12.dp else 8.dp, end = if (panoramic) 18.dp else 12.dp)),
               verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
               Icon(symbol, if (iconOnly) action else null, Modifier.size(21.dp), ink)
-              if (!iconOnly) Text(action, Modifier.padding(start = 3.dp), color = ink,
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+              if (!iconOnly) Text(action, Modifier.padding(start = 4.dp), color = ink,
+                fontSize = if (panoramic) 13.sp else 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             if (radar) {
               var menu by remember { mutableStateOf(false) }
@@ -636,8 +681,8 @@ private fun Sheet(
         }
         if (page == DeckPageId.WEEK) {
           val peak = days.maxOrNull()?.coerceAtLeast(1L) ?: 1L
-          val barMax = (this@BoxWithConstraints.maxHeight * 0.56f).coerceIn(54.dp, 96.dp)
-          Row(Modifier.width(this@BoxWithConstraints.maxWidth * 0.50f), horizontalArrangement = Arrangement.SpaceEvenly,
+          val barMax = (innerH * 0.56f).coerceIn(54.dp, 96.dp)
+          Row(Modifier.width(if (panoramic) minOf(innerW * 0.44f, 320.dp) else innerW * 0.50f), horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.Bottom) {
             days.forEachIndexed { index, ms ->
               Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
