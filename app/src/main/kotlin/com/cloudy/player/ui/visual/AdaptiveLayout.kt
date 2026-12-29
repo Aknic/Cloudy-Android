@@ -55,23 +55,23 @@ internal fun computeAdaptiveMetrics(width: Dp, height: Dp): AdaptiveMetrics {
     )
   }
   val railWidth = when {
-    w >= 1080f -> 108.dp
-    w >= 760f -> 96.dp
-    else -> 84.dp
+    w >= 1080f -> 140.dp
+    w >= 760f -> 126.dp
+    else -> 104.dp
   }
   val rightW = (w - railWidth.value).coerceAtLeast(360f)
   val miniMax = (rightW * 0.78f).coerceIn(340f, 620f).dp
   val deckRatio = when {
-    ratio >= 1.48f -> 2.15f
-    ratio >= 1.30f -> 1.98f
-    else -> 1.85f
+    ratio >= 1.48f -> 3.65f
+    ratio >= 1.30f -> 3.20f
+    else -> 2.85f
   }
   val deckHeightFrac = when {
-    h < 460f -> 0.56f
-    ratio >= 1.48f -> 0.46f
-    else -> 0.43f
+    h < 460f -> 0.44f
+    ratio >= 1.48f -> 0.34f
+    else -> 0.33f
   }
-  val deckMaxW = (rightW - 24f).coerceAtMost(880f).dp
+  val deckMaxW = rightW.dp
   return AdaptiveMetrics(
     mode = WindowLayoutMode.LANDSCAPE_RAIL,
     aspectRatio = ratio,

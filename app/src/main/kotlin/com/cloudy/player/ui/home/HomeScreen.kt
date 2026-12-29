@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.cloudy.player.data.netease.AppPreferences
 import com.cloudy.player.data.netease.HomeSectionId
@@ -202,23 +203,49 @@ fun HomeScreen(
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = if (adaptive.isLandscapeRail) 20.dp else 16.dp, vertical = 2.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column(modifier = Modifier.weight(1f)) {
-            if (!adaptive.isLandscapeRail) {
+          if (!adaptive.isLandscapeRail) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              com.cloudy.player.ui.visual.CloudyBrandLockup(
+                iconSize = 27.dp,
+                textSize = 30.sp,
+                spacing = 8.dp,
+              )
               Text(
-                text = "Cloudy",
-                style = MaterialTheme.typography.titleLarge,
+                text = if (profile != null) "你好，${profile.nickname}" else "发现好音乐 · 轻盈聆听",
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          } else {
+            val nowTime = remember { java.time.LocalDateTime.now() }
+            val dateLabel = remember(nowTime.toLocalDate()) {
+              nowTime.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 EEEE", java.util.Locale.CHINA))
+            }
+            val dayPart = when (nowTime.hour) {
+              in 5..8 -> "早上好"
+              in 9..10 -> "上午好"
+              in 11..13 -> "中午好"
+              in 14..17 -> "下午好"
+              else -> "晚上好"
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = dateLabel,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = if (profile != null) "$dayPart，${profile.nickname}" else "发现好音乐 · 轻盈聆听",
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
               )
             }
-            Text(
-              text = if (profile != null) "你好，${profile.nickname}" else "发现好音乐 · 轻盈聆听",
-              maxLines = 1, overflow = TextOverflow.Ellipsis,
-              style = if (adaptive.isLandscapeRail) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
           // Blend directly into the page backdrop like the bottom navigation bar,
           // scaled proportionally to the Cloudy header typography.
@@ -338,7 +365,12 @@ fun HomeScreen(
                 else onPlayDeck(deckList(DeckPageId.DAILY, songs), idx)
               }
               item(key = "sec_daily") {
-                GlassSurface(Modifier.fillMaxWidth().padding(horizontal = 12.dp), corner = 22.dp) {
+                GlassSurface(
+                  Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (adaptive.isLandscapeRail) 16.dp else 12.dp),
+                  corner = 22.dp,
+                ) {
                   Column(Modifier.padding(top = 14.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                       modifier = Modifier
@@ -434,7 +466,7 @@ fun HomeScreen(
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(horizontal = 12.dp),
+                      .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                   ) {
                     row.forEach { chart ->

@@ -77,13 +77,13 @@ class EdgeBarTest {
     val portraitFold = computeAdaptiveMetrics(669.dp, 803.dp)
     assertEquals(WindowLayoutMode.PORTRAIT_BOTTOM, portraitFold.mode)
 
-    // Unfolded foldable (2208x1840 @ 440dpi = 803x669dp, ratio 1.20:1) uses left rail.
+    // Unfolded foldable (2208x1840 @ 440dpi = 803x669dp, ratio 1.20:1) uses left rail & panoramic deck.
     val fold = computeAdaptiveMetrics(803.dp, 669.dp)
     assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, fold.mode)
-    assertEquals(96.dp, fold.sideRailWidth)
-    assertTrue(fold.deckAspectRatio >= 1.8f)
+    assertEquals(126.dp, fold.sideRailWidth)
+    assertTrue(fold.deckAspectRatio >= 2.8f)
 
-    // Dual-screen (2784x1800 @ 440dpi = 1012x655dp, ratio 1.55:1) uses left rail with wider deck.
+    // Dual-screen (2784x1800 @ 440dpi = 1012x655dp, ratio 1.55:1) uses left rail with wider panoramic deck.
     val dual = computeAdaptiveMetrics(1012.dp, 655.dp)
     assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, dual.mode)
     assertTrue(dual.deckAspectRatio > fold.deckAspectRatio)
@@ -91,12 +91,12 @@ class EdgeBarTest {
     // Tablet (2560x1600 @ 320dpi = 1280x800dp, ratio 1.60:1) uses wide rail & capped mini-player.
     val tablet = computeAdaptiveMetrics(1280.dp, 800.dp)
     assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, tablet.mode)
-    assertEquals(108.dp, tablet.sideRailWidth)
+    assertEquals(140.dp, tablet.sideRailWidth)
     assertTrue(tablet.miniPlayerMaxWidth <= 620.dp)
 
     // Similar ratio at a smaller resolution (e.g. 640x533dp, 1.20:1) also adapts cleanly.
     val compactRatio = computeAdaptiveMetrics(640.dp, 533.dp)
     assertEquals(WindowLayoutMode.LANDSCAPE_RAIL, compactRatio.mode)
-    assertEquals(84.dp, compactRatio.sideRailWidth)
+    assertEquals(104.dp, compactRatio.sideRailWidth)
   }
 }
