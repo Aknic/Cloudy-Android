@@ -28,6 +28,17 @@ import coil.compose.AsyncImage
 import com.cloudy.player.data.netease.*
 import com.cloudy.player.player.TogetherState
 import com.cloudy.player.ui.visual.AnchoredGlassMenu
+import com.cloudy.player.ui.visual.CloudyGrowDialog
+import com.cloudy.player.ui.visual.GlassPlace
+import com.cloudy.player.ui.visual.GlassSurface
+import com.cloudy.player.ui.visual.LocalWindowScene
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
 
 @Composable
 private fun Face(person: UserProfile?, size: Dp) {
@@ -86,7 +97,15 @@ internal fun TogetherPanel(
   var paste by remember(room.active) { mutableStateOf(false) }
   var link by remember { mutableStateOf("") }
   var confirm by remember(room.me, room.peer) { mutableStateOf<UserProfile?>(null) }
-  Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
+  val panelScroll = rememberScrollState()
+  val panelOverscroll = rememberCloudyOverscrollEffect()
+  Column(
+    Modifier
+      .fillMaxWidth()
+      .cloudyShortListBounce(panelOverscroll, panelScroll::canScrollAny)
+      .verticalScroll(panelScroll, flingBehavior = MochiScrollDefaults.flingBehavior(), overscrollEffect = panelOverscroll)
+      .padding(horizontal = 8.dp, vertical = 6.dp),
+  ) {
     if (room.active) {
       Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -103,7 +122,7 @@ internal fun TogetherPanel(
     } else {
       Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("一起听", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        IconButton(close) { Icon(Icons.Rounded.Close, "关闭", Modifier.size(19.dp), tint = muted) }
+        MochiIconButton(close, style = MochiButtonStyle.Text) { Icon(Icons.Rounded.Close, "关闭", Modifier.size(19.dp), tint = muted) }
       }
       Text("从《" + title + "》开始，和一位好友同时听，谁都能切歌",
         Modifier.padding(horizontal = 12.dp), color = muted, style = MaterialTheme.typography.bodyMedium)
@@ -119,7 +138,14 @@ internal fun TogetherPanel(
       if (!paste) {
         Text("邀请好友", Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp), color = muted,
           style = MaterialTheme.typography.labelMedium)
-        Column(Modifier.heightIn(max = 206.dp).verticalScroll(rememberScrollState())) {
+        val contactsScroll = rememberScrollState()
+        val contactsOverscroll = rememberCloudyOverscrollEffect()
+        Column(
+          Modifier
+            .heightIn(max = 206.dp)
+            .cloudyShortListBounce(contactsOverscroll, contactsScroll::canScrollAny)
+            .verticalScroll(contactsScroll, flingBehavior = MochiScrollDefaults.flingBehavior(), overscrollEffect = contactsOverscroll),
+        ) {
           room.contacts.forEach { friend ->
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
               verticalAlignment = Alignment.CenterVertically) {
@@ -127,7 +153,7 @@ internal fun TogetherPanel(
               Text(friend.nickname, Modifier.weight(1f).padding(horizontal = 10.dp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
               val sent = friend.userId in room.invited
-              TextButton({ confirm = friend }, enabled = !room.busy && !sent) {
+              MochiButton({ confirm = friend }, enabled = !room.busy && !sent, style = MochiButtonStyle.Text) {
                 Text(if (sent) "已邀请" else "邀请", color = if (sent) muted else Color(0xFFED3949))
               }
             }
@@ -140,9 +166,9 @@ internal fun TogetherPanel(
       } else {
         OutlinedTextField(link, { link = it }, Modifier.padding(10.dp).fillMaxWidth(),
           label = { Text("粘贴网易云邀请链接") }, maxLines = 3)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-          TextButton({ paste = false }) { Text("取消") }
-          Button({ join(link) }, enabled = !room.busy && link.isNotBlank()) { Text("加入一起听") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+          MochiButton({ paste = false }, style = MochiButtonStyle.Text) { Text("取消") }
+          MochiButton({ join(link) }, enabled = !room.busy && link.isNotBlank()) { Text("加入一起听") }
         }
       }
     }
@@ -154,9 +180,17 @@ internal fun TogetherPanel(
     }
   }
   confirm?.let { friend ->
-    AlertDialog(onDismissRequest = { confirm = null }, title = { Text("邀请 " + friend.nickname + " 一起听？") },
-      text = { Text("将通过网易云音乐私信发送邀请，并共享网易云播放队列。") },
-      confirmButton = { TextButton({ confirm = null; invite(friend) }) { Text("发送邀请") } },
-      dismissButton = { TextButton({ confirm = null }) { Text("取消") } })
+    CloudyGrowDialog(visible = true, onDismiss = { confirm = null }) {
+      GlassSurface(Modifier.fillMaxWidth(0.86f), place = GlassPlace.DIALOG, source = LocalWindowScene.current, corner = 24.dp) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text("邀请 " + friend.nickname + " 一起听？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+          Text("将通过网易云音乐私信发送邀请，并共享网易云播放队列。", style = MaterialTheme.typography.bodyMedium)
+          Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MochiButton({ confirm = null }, style = MochiButtonStyle.Text) { Text("取消") }
+            MochiButton({ confirm = null; invite(friend) }, style = MochiButtonStyle.Tonal) { Text("发送邀请") }
+          }
+        }
+      }
+    }
   }
 }

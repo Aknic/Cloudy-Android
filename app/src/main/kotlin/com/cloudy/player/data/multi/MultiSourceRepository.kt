@@ -196,24 +196,89 @@ class MultiSourceRepository(
 
     if (primary.lrc.isNotBlank() || primary.yrc.isNotBlank()) return primary
 
-    // Cross-source lyric enrichment when e.g. Bilibili video has no CC subtitles
-    if (track.platform == MusicPlatform.BILIBILI && accountStore.config.value.crossSourceFallback) {
-      val keyword = listOf(track.name, track.artists.firstOrNull()?.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" ")
-      for (peer in listOf(MusicPlatform.NETEASE, MusicPlatform.QQ)) {
-        if (!accountStore.config.value.isEnabled(peer)) continue
-        val match = runCatching {
-          val candidates = searchSingle(peer, keyword, SearchKind.SONG, 0, 5).songs
-          SongMatcher.findBestFallbackMatch(track, candidates)
-        }.getOrNull() ?: continue
-        val peerLyrics = runCatching {
-          plugin(peer).lyrics(match)
-        }.getOrNull()
-        if (peerLyrics != null && (peerLyrics.lrc.isNotBlank() || peerLyrics.yrc.isNotBlank())) {
-          return peerLyrics
-        }
-      }
+    // Cross-source lyric enrichment when primary source has no lyrics (e.g. Bilibili video without CC)
+    val peers = lyricPeerPlatforms(track.platform)
+    for (peer in peers) {
+      val peerLyrics = fetchPeerLyrics(track, peer) ?: continue
+      if (peerLyrics.lrc.isNotBlank() || peerLyrics.yrc.isNotBlank()) return peerLyrics
     }
     return primary
+  }
+
+  /**
+   * Builds full parsed lyrics for any platform, supplementing missing translations or Japanese
+   * romaji from peer music platforms (text-aligned so sync timing stays locked to the playing audio)
+   * and guaranteeing Japanese Romaji fallback via [com.cloudy.player.lyrics.JapaneseRomaji].
+   */
+  suspend fun getBuiltLyrics(track: Track): List<com.cloudy.player.lyrics.LyricLine> {
+    if (active(track.platform).isEmpty()) return emptyList()
+    val primary = runCatching {
+      plugin(track.platform).lyrics(track)
+    }.getOrDefault(LyricTexts())
+
+    var lines = com.cloudy.player.lyrics.LyricParser.buildLyrics(
+      lrc = primary.lrc,
+      translation = primary.translation,
+      yrc = primary.yrc,
+      roman = primary.roman,
+    )
+
+    val allText = lines.joinToString("\n") { it.text }
+    val missingLyrics = lines.isEmpty()
+    val needTrans = !missingLyrics &&
+      lines.none { it.translation.isNotBlank() } &&
+      com.cloudy.player.lyrics.JapaneseRomaji.looksForeignToChinese(allText)
+    val needRoman = !missingLyrics &&
+      lines.none { it.roman.isNotBlank() } &&
+      com.cloudy.player.lyrics.JapaneseRomaji.containsJapaneseKana(allText)
+
+    if (missingLyrics || needTrans || needRoman) {
+      for (peer in lyricPeerPlatforms(track.platform)) {
+        val peerRaw = fetchPeerLyrics(track, peer) ?: continue
+        val peerLines = com.cloudy.player.lyrics.LyricParser.buildLyrics(
+          lrc = peerRaw.lrc,
+          translation = peerRaw.translation,
+          yrc = peerRaw.yrc,
+          roman = peerRaw.roman,
+        )
+        if (peerLines.isEmpty()) continue
+        if (lines.isEmpty()) {
+          lines = peerLines
+        } else {
+          lines = com.cloudy.player.lyrics.LyricParser.mergeSupplementaryLyrics(lines, peerLines)
+        }
+        val stillNeedTrans = lines.none { it.translation.isNotBlank() } &&
+          com.cloudy.player.lyrics.JapaneseRomaji.looksForeignToChinese(lines.joinToString("\n") { it.text })
+        val stillNeedRoman = lines.none { it.roman.isNotBlank() } &&
+          com.cloudy.player.lyrics.JapaneseRomaji.containsJapaneseKana(lines.joinToString("\n") { it.text })
+        if (lines.isNotEmpty() && !stillNeedTrans && !stillNeedRoman) break
+      }
+    }
+
+    return com.cloudy.player.lyrics.LyricParser.enrichJapaneseRomaji(lines)
+  }
+
+  private fun lyricPeerPlatforms(primary: MusicPlatform): List<MusicPlatform> {
+    val cfg = accountStore.config.value
+    val candidates = when (primary) {
+      MusicPlatform.NETEASE -> listOf(MusicPlatform.QQ)
+      MusicPlatform.QQ -> listOf(MusicPlatform.NETEASE)
+      MusicPlatform.BILIBILI -> listOf(MusicPlatform.NETEASE, MusicPlatform.QQ)
+      MusicPlatform.LOCAL -> listOf(MusicPlatform.NETEASE, MusicPlatform.QQ)
+    }
+    return candidates.filter { cfg.isEnabled(it) }
+  }
+
+  private suspend fun fetchPeerLyrics(track: Track, peer: MusicPlatform): LyricTexts? {
+    val keyword = listOf(track.name, track.artists.firstOrNull()?.name.orEmpty())
+      .filter { it.isNotBlank() }
+      .joinToString(" ")
+    if (keyword.isBlank()) return null
+    val match = runCatching {
+      val candidates = searchSingle(peer, keyword, SearchKind.SONG, 0, 5).songs
+      SongMatcher.findBestFallbackMatch(track, candidates)
+    }.getOrNull() ?: return null
+    return runCatching { plugin(peer).lyrics(match) }.getOrNull()
   }
 
   suspend fun getPlaylistDetail(summary: Playlist): Playlist =
@@ -330,4 +395,66 @@ class MultiSourceRepository(
 
   suspend fun getBilibiliHistoryTracks(): List<Track> =
     runCatching { plugin(MusicPlatform.BILIBILI); bilibiliApi.getHistoryTracks(maxPages = 2) }.getOrDefault(emptyList())
+
+  suspend fun getQqRecentPlays(limit: Int = 50): List<Track> =
+    runCatching { plugin(MusicPlatform.QQ); qqApi.getRecentPlays(limit) }.getOrDefault(emptyList())
+
+  /**
+   * Fetches recent plays across all logged-in & enabled platforms concurrently with equal priority,
+   * combined with local playback history recorded on this device. Logging into any single platform
+   * (e.g. QQ Music only) immediately shows that platform's history without requiring others.
+   */
+  suspend fun getRecentPlays(
+    neteaseSignedIn: Boolean,
+    qqSignedIn: Boolean,
+    biliSignedIn: Boolean,
+    localRecent: List<Track>,
+  ): List<Track> = coroutineScope {
+    val cfg = accountStore.config.value
+    val ncmJob = async {
+      if (neteaseSignedIn && cfg.isEnabled(MusicPlatform.NETEASE)) {
+        runCatching { neteaseApi.getRecentPlays(50) }.getOrDefault(emptyList())
+      } else emptyList()
+    }
+    val qqJob = async {
+      if (qqSignedIn && cfg.isEnabled(MusicPlatform.QQ)) {
+        getQqRecentPlays(50)
+      } else emptyList()
+    }
+    val biliJob = async {
+      if (biliSignedIn && cfg.isEnabled(MusicPlatform.BILIBILI)) {
+        getBilibiliHistoryTracks()
+      } else emptyList()
+    }
+    val cloudLists = listOf(ncmJob.await(), qqJob.await(), biliJob.await()).filter { it.isNotEmpty() }
+    val allowedPlatforms = buildSet {
+      if (neteaseSignedIn && cfg.isEnabled(MusicPlatform.NETEASE)) add(MusicPlatform.NETEASE)
+      if (qqSignedIn && cfg.isEnabled(MusicPlatform.QQ)) add(MusicPlatform.QQ)
+      if (biliSignedIn && cfg.isEnabled(MusicPlatform.BILIBILI)) add(MusicPlatform.BILIBILI)
+      add(MusicPlatform.LOCAL)
+    }
+    val filteredLocal = localRecent.filter { tr ->
+      val p = tr.effectivePlatform
+      p == MusicPlatform.LOCAL || (cfg.isEnabled(p) && (allowedPlatforms.size <= 1 || p in allowedPlatforms))
+    }
+    mergeRecentPlaysEqualPriority(filteredLocal, cloudLists)
+  }
+}
+
+internal fun mergeRecentPlaysEqualPriority(
+  localRecent: List<Track>,
+  cloudPlatformLists: List<List<Track>>,
+): List<Track> {
+  val out = LinkedHashMap<String, Track>()
+  for (tr in localRecent) {
+    out.putIfAbsent(tr.trackKey, tr)
+  }
+  val maxLen = cloudPlatformLists.maxOfOrNull { it.size } ?: 0
+  for (i in 0 until maxLen) {
+    for (list in cloudPlatformLists) {
+      val tr = list.getOrNull(i) ?: continue
+      out.putIfAbsent(tr.trackKey, tr)
+    }
+  }
+  return out.values.toList()
 }

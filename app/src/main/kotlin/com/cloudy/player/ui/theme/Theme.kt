@@ -2,6 +2,7 @@ package com.cloudy.player.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -25,6 +26,17 @@ import com.cloudy.player.data.netease.AccentSource
 import com.cloudy.player.data.netease.AppPreferences
 import com.cloudy.player.data.netease.GlassKind
 import com.cloudy.player.data.netease.ThemePreference
+import com.cloudy.player.ui.mochi.LocalCloudyHorizontalOverscrollSpec
+import com.cloudy.player.ui.mochi.LocalCloudyOverscrollSpec
+import com.cloudy.player.ui.mochi.cloudyHorizontalOverscrollSpec
+import com.cloudy.player.ui.mochi.cloudyMochiMaterials
+import com.cloudy.player.ui.mochi.cloudyOverscrollSpec
+import com.cloudy.player.ui.mochi.toMochiColorScheme
+import ui.feice.mochi.anim.LocalMochiReduceMotion
+import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
+import ui.feice.mochi.icons.MochiLucide
+import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.ProvideMochiIcons
 
 val CloudyCoral = Color(0xFFE0606A)
 
@@ -124,12 +136,49 @@ fun CloudyTheme(
     )
   }
 
-  CompositionLocalProvider(LocalDensity provides scaledDensity) {
+  val mochiColors = remember(colorScheme, darkTheme) { colorScheme.toMochiColorScheme(darkTheme) }
+  val mochiMaterials = remember(
+    prefs.mochiGlass,
+    prefs.barGlassKind,
+    prefs.dialogGlassKind,
+    prefs.powerSaver,
+    prefs.menuGlassKind,
+    prefs.panelGlassKind,
+  ) { cloudyMochiMaterials(prefs) }
+  val reduceMotion = if (prefs.powerSaver || prefs.motionLevel == MotionLevel.OFF) true else null
+  val overscrollSpec = remember(prefs.powerSaver, prefs.motionLevel, prefs.motionSpeed) {
+    cloudyOverscrollSpec(prefs)
+  }
+  val horizontalOverscrollSpec = remember(prefs.powerSaver, prefs.motionLevel, prefs.motionSpeed) {
+    cloudyHorizontalOverscrollSpec(prefs)
+  }
+
+  CompositionLocalProvider(
+    LocalDensity provides scaledDensity,
+    LocalMochiReduceMotion provides reduceMotion,
+  ) {
     MaterialTheme(
       colorScheme = colorScheme,
       typography = typography,
-      content = content,
-    )
+    ) {
+      CompositionLocalProvider(
+        LocalContentColor provides colorScheme.onBackground,
+        LocalCloudyOverscrollSpec provides overscrollSpec,
+        LocalCloudyHorizontalOverscrollSpec provides horizontalOverscrollSpec,
+      ) {
+        ProvideMochiIcons(MochiLucide.Provider) {
+          MochiTheme(
+            colors = mochiColors,
+            systemBarAppearance = false,
+            materials = mochiMaterials,
+          ) {
+            ProvideMochiOverscroll(spec = overscrollSpec) {
+              content()
+            }
+          }
+        }
+      }
+    }
   }
 }
 

@@ -20,6 +20,15 @@ import com.cloudy.player.data.netease.*
 import com.cloudy.player.player.*
 import com.cloudy.player.ui.visual.*
 import com.cloudy.player.ui.catalog.LocalCatalog
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -31,7 +40,7 @@ private fun duration(ms: Long) = when {
 
 @Composable
 private fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-  Column(modifier.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface.copy(.64f))
+  Column(modifier.clip(MochiRoundedRectangle(18.dp)).background(MaterialTheme.colorScheme.surface.copy(.64f))
     .padding(14.dp),verticalArrangement = Arrangement.spacedBy(7.dp),content = content)
 }
 
@@ -70,23 +79,35 @@ internal fun WeekReport(player: PlayerController, back: () -> Unit) {
   val tint = MaterialTheme.colorScheme.primary
   val fmt = DateTimeFormatter.ofPattern("MM.dd")
   val bottom = LocalBottomContentPadding.current
-  LazyColumn(Modifier.fillMaxSize().statusBarsPadding(),contentPadding = PaddingValues(14.dp,8.dp,14.dp,bottom+24.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  val reportListState = rememberLazyListState()
+  val reportOverscroll = rememberCloudyOverscrollEffect()
+  LazyColumn(
+    state = reportListState,
+    overscrollEffect = reportOverscroll,
+    flingBehavior = MochiScrollDefaults.flingBehavior(),
+    modifier = Modifier
+      .fillMaxSize()
+      .statusBarsPadding()
+      .cloudyShortListBounce(reportOverscroll, reportListState::canScrollAny)
+      .mochiListBehavior(reportListState, velocityBlur = false),
+    contentPadding = PaddingValues(14.dp,8.dp,14.dp,bottom+24.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
     item {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"返回") }
+        MochiIconButton(back, style = MochiButtonStyle.Text) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"返回") }
         Text("听歌周报",fontWeight=FontWeight.Bold,fontSize=21.sp)
-        Spacer(Modifier.weight(1f))
-        CompactTabs(listOf("本周","往期","全部"),tab,Modifier.fillMaxWidth(.94f)) { tab = it }
+        Spacer(Modifier.width(10.dp))
+        SingleChoiceChips(listOf("本周", "往期", "全部"), tab, Modifier.weight(1f), spacing = 6.dp) { tab = it }
       }
       Row(verticalAlignment = Alignment.CenterVertically) {
-        if (tab == 1) TextButton({ offset++ },enabled=rows.any { it.date < start }) { Text("上一周") }
+        if (tab == 1) MochiButton({ offset++ }, enabled = rows.any { it.date < start }, style = MochiButtonStyle.Text) { Text("上一周") }
         Text(if (tab == 2) "本机全部记录" else "${start.format(fmt)} — ${start.plusDays(6).format(fmt)} · 全部平台",style=MaterialTheme.typography.labelLarge)
-        if (tab == 1) TextButton({ if (offset == 1) tab = 0 else offset-- }) { Text("下一周") }
+        if (tab == 1) MochiButton({ if (offset == 1) tab = 0 else offset-- }, style = MochiButtonStyle.Text) { Text("下一周") }
       }
       Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Button({ player.playQueue(songs,0,PlayMode.ORDER) },enabled=songs.isNotEmpty()) { Text("播放全部") }
-        FilledTonalButton({ player.playQueue(songs,songs.indices.random(),PlayMode.SHUFFLE) },enabled=songs.isNotEmpty()) { Text("随机播放") }
+        MochiButton({ player.playQueue(songs,0,PlayMode.ORDER) }, enabled = songs.isNotEmpty()) { Text("播放全部") }
+        MochiButton({ player.playQueue(songs,songs.indices.random(),PlayMode.SHUFFLE) }, enabled = songs.isNotEmpty(), style = MochiButtonStyle.Tonal) { Text("随机播放") }
       }
     }
     val liked = songs.count { it.id in qqHearts || it.effectivePlatform == MusicPlatform.NETEASE && catalog.favorite(SearchKind.SONG,it.id) }

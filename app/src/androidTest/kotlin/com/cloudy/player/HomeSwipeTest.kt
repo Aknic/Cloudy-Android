@@ -13,11 +13,11 @@ class HomeSwipeTest {
   @Test fun swipeBothWaysAndTap() {
     val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as CloudyApplication
     compose.setContent { CloudyApp(app) }
-    fun tab(label: String) = compose.onNode(hasText(label) and hasClickAction() and SemanticsMatcher.keyIsDefined(
+    fun tab(label: String) = compose.onNode(hasContentDescription(label) and hasClickAction() and SemanticsMatcher.keyIsDefined(
       androidx.compose.ui.semantics.SemanticsProperties.Selected))
     fun settled(label: String) {
       compose.mainClock.advanceTimeBy(1300)
-      compose.waitUntil(5000) { compose.onAllNodes(hasText(label) and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+      compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription(label) and isSelected()).fetchSemanticsNodes().isNotEmpty() }
     }
     tab("发现").performClick()
     settled("发现")

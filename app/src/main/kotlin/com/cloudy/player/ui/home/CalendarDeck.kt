@@ -9,9 +9,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.effect.glow.mochiPressGlow
+import ui.feice.mochi.effect.glow.rememberMochiGlowState
+import ui.feice.mochi.shape.MochiCapsule
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -153,7 +159,7 @@ private val radars = listOf(
   5300458264L to "新歌雷达", 5327906368L to "乐迷雷达", 5341776086L to "神秘雷达",
 ).map { (id, name) -> Playlist(id, name, "") }
 
-private val shape = RoundedCornerShape(18.dp)
+private val shape = MochiRoundedRectangle(18.dp)
 
 @Composable
 fun CalendarDeck(
@@ -365,15 +371,19 @@ fun CalendarDeck(
     }
 
     Box(Modifier.width(deckWidth).height(height + if (pages.size > 1) 8.dp else 0.dp)) {
+      val bookmarkShape = MochiRoundedRectangle(6.dp)
       Column(Modifier.align(Alignment.TopEnd).width(railWidth).height(height).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.End) {
         pages.forEach { page ->
           val active = page == (target ?: front)
           val color by animateColorAsState(if (active) lerp(deckPageTint(page, MaterialTheme.colorScheme.primary), Color.Black, 0.15f)
             else MaterialTheme.colorScheme.onSurface.copy(0.09f), tween(if (animated) motionMillis(95, speed) else 0), label = "bookmark")
+          val bookmarkGlow = rememberMochiGlowState()
           Box(Modifier.weight(1f).width(if (active) railWidth else 40.dp)
-            .clip(RoundedCornerShape(6.dp)).background(color)
-            .clickable(role = Role.Tab) { settle(page) }
+            .mochiPressDeform()
+            .clip(bookmarkShape).background(color)
+            .mochiPressGlow(bookmarkGlow, bookmarkShape)
+            .clickable(role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null) { settle(page) }
             .semantics { contentDescription = "翻到${page.label}" }.padding(start = 10.dp),
             contentAlignment = Alignment.Center) {
             Text(page.shortLabel, color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -381,11 +391,16 @@ fun CalendarDeck(
           }
         }
         val editBookmarkRef = remember { BoundsRef() }
+        val editGlow = rememberMochiGlowState()
         Box(Modifier.weight(1f).width(40.dp)
           .onGloballyPositioned { editBookmarkRef.rect = it.boundsInWindow() }
-          .clip(RoundedCornerShape(6.dp))
+          .mochiPressDeform()
+          .clip(bookmarkShape)
           .background(MaterialTheme.colorScheme.onSurface.copy(0.09f))
-          .clickable { onOpenHomeCustomize(editBookmarkRef.rect) }
+          .mochiPressGlow(editGlow, bookmarkShape)
+          .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null) {
+            onOpenHomeCustomize(editBookmarkRef.rect)
+          }
           .padding(start = 10.dp), contentAlignment = Alignment.Center) {
           Icon(Icons.Rounded.Settings, "编辑台历", Modifier.size(14.dp))
         }
@@ -539,9 +554,12 @@ private fun Sheet(
             val iconOnly = style || fm || radar || compact || (action.length > 2 && textWidth < 100.dp * scale)
             val playButton = !week && !login && (playing || style || fm || tracks.isNotEmpty())
             val ink = if (playButton) Color(0xFF1C1C20) else Color.White
-            Row(Modifier.shadow(if (playButton) 3.dp else 0.dp, CircleShape)
-              .clip(CircleShape).background(if (playButton) Color.White else Color.White.copy(.15f))
-              .clickable(role = Role.Button, onClick = onAction)
+            val actionGlow = rememberMochiGlowState()
+            Row(Modifier.mochiPressDeform()
+              .shadow(if (playButton) 3.dp else 0.dp, MochiCapsule)
+              .clip(MochiCapsule).background(if (playButton) Color.White else Color.White.copy(.15f))
+              .mochiPressGlow(actionGlow, MochiCapsule)
+              .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onAction)
               .height(36.dp).then(if (iconOnly) Modifier.width(36.dp) else Modifier.padding(start = 8.dp, end = 12.dp)),
               verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
               Icon(symbol, if (iconOnly) action else null, Modifier.size(21.dp), ink)
@@ -550,9 +568,19 @@ private fun Sheet(
             }
             if (radar) {
               var menu by remember { mutableStateOf(false) }
+              val radarGlow = rememberMochiGlowState()
               Box {
-                Icon(Icons.Rounded.ExpandMore, "切换雷达", Modifier.clip(CircleShape)
-                  .background(Color.White.copy(0.16f)).clickable { menu = true }.padding(6.dp).size(18.dp), Color.White)
+                Box(
+                  Modifier.mochiPressDeform()
+                    .clip(MochiCapsule)
+                    .background(Color.White.copy(0.16f))
+                    .mochiPressGlow(radarGlow, MochiCapsule)
+                    .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null) { menu = true }
+                    .padding(6.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(Icons.Rounded.ExpandMore, "切换雷达", Modifier.size(18.dp), Color.White)
+                }
                 GlassMenu(menu, { menu = false }) {
                   radars.forEachIndexed { index, item ->
                     DropdownMenuItem(text = { Text(item.name) }, onClick = { menu = false; onRadar(index) })
@@ -563,10 +591,16 @@ private fun Sheet(
             if (style || fm) {
               val modes = mapOf("DEFAULT" to "推荐","FAMILIAR" to "熟悉","EXPLORE" to "探索")
               var menu by remember { mutableStateOf(false) }
+              val modeGlow = rememberMochiGlowState()
               Box {
                 val label = if (style) "风格" else modes[fmMode] ?: "推荐"
-                val toggle = Modifier.clip(CircleShape).background(Color.White.copy(.15f))
-                  .clickable(role = Role.Button) { if (style) onStyle() else menu = true }
+                val toggle = Modifier.mochiPressDeform()
+                  .clip(MochiCapsule)
+                  .background(Color.White.copy(.15f))
+                  .mochiPressGlow(modeGlow, MochiCapsule)
+                  .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    if (style) onStyle() else menu = true
+                  }
                 if (textWidth < 44.dp + 49.dp * scale) {
                   Icon(Icons.Rounded.Tune, if (style) label else "调频 · $label", toggle.size(36.dp).padding(8.dp), Color.White)
                 } else Text("$label ▾", toggle.padding(horizontal = 8.dp, vertical = 8.dp),

@@ -8,6 +8,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyHorizontalOverscrollEffect
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -27,6 +32,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cloudy.player.data.netease.*
 import com.cloudy.player.ui.visual.*
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -70,7 +80,7 @@ internal fun StylePicker(state: DailyStyleState, api: NeteaseApi, owner: Long) {
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text("选择风格", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-          IconButton(close, Modifier.size(36.dp), enabled = !state.saving) {
+          MochiIconButton(close, size = 36.dp, enabled = !state.saving, style = MochiButtonStyle.Text) {
             Icon(Icons.Rounded.Close, "关闭", Modifier.size(20.dp))
           }
         }
@@ -78,10 +88,21 @@ internal fun StylePicker(state: DailyStyleState, api: NeteaseApi, owner: Long) {
           style = MaterialTheme.typography.bodySmall)
         if (chosen == null) {
           if (failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-          else TextButton({ retry++ }) { Text("重新加载") }
+          else MochiButton({ retry++ }, style = MochiButtonStyle.Text) { Text("重新加载") }
         } else {
-          Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          val catScroll = rememberScrollState()
+          val catOverscroll = rememberCloudyHorizontalOverscrollEffect()
+          Row(
+            Modifier
+              .fillMaxWidth()
+              .cloudyShortListBounce(catOverscroll, catScroll::canScrollAny, vertical = false)
+              .horizontalScroll(
+                catScroll,
+                flingBehavior = MochiScrollDefaults.flingBehavior(),
+                overscrollEffect = catOverscroll,
+              ),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
             categories.forEach { category ->
               val current = category.categoryId == chosen.categoryId
               val count = if (category.categoryId == draft.category) draft.ids.size else 0
@@ -99,21 +120,32 @@ internal fun StylePicker(state: DailyStyleState, api: NeteaseApi, owner: Long) {
             val rows = (categories.maxOf { it.tagVOList.size } + columns - 1) / columns
             val height = minOf(maxHeight, 46.dp * rows.coerceAtMost(6) - 8.dp)
             key(chosen.categoryId) {
-              LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxWidth().height(height),
+              val gridState = rememberLazyGridState()
+              val gridOverscroll = rememberCloudyOverscrollEffect()
+              LazyVerticalGrid(
+                GridCells.Fixed(columns),
+                Modifier
+                  .fillMaxWidth()
+                  .height(height)
+                  .cloudyShortListBounce(gridOverscroll, gridState::canScrollAny),
+                state = gridState,
+                overscrollEffect = gridOverscroll,
+                flingBehavior = MochiScrollDefaults.flingBehavior(),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
                 items(chosen.tagVOList, key = { it.tagId }) { tag ->
                   val picked = draft.category == chosen.categoryId && tag.tagId in draft.ids
-                  val bg by animateColorAsState(if (picked) MaterialTheme.colorScheme.primary else ink.copy(.075f),
-                    tween(duration), label = "style-tag")
-                  Box(Modifier.fillMaxWidth().clip(CircleShape).background(bg)
-                    .toggleable(picked, enabled = !state.saving && !state.loading, role = Role.Checkbox) {
+                  MochiChip(
+                    label = tag.tagName,
+                    selected = picked,
+                    enabled = !state.saving && !state.loading,
+                    onClick = {
                       draft = draft.toggle(chosen.categoryId, tag.tagId)
                       failure = null
-                    }.heightIn(min = 38.dp).padding(horizontal = 3.dp), contentAlignment = Alignment.Center) {
-                    Text(tag.tagName, color = if (picked) MaterialTheme.colorScheme.onPrimary else ink,
-                      fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp),
+                  )
                 }
               }
             }
@@ -122,8 +154,8 @@ internal fun StylePicker(state: DailyStyleState, api: NeteaseApi, owner: Long) {
         failure?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
           verticalAlignment = Alignment.CenterVertically) {
-          OutlinedButton(close, enabled = !state.saving) { Text("取消") }
-          Button(onClick = {
+          MochiButton(close, enabled = !state.saving, style = MochiButtonStyle.Outlined) { Text("取消") }
+          MochiButton(onClick = {
             scope.launch {
               failure = null
               failure = state.applySelection(draft, { api.saveStyle(owner, it) }, api::dailyStyle)

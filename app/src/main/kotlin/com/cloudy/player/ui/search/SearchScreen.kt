@@ -29,6 +29,15 @@ import androidx.compose.ui.unit.dp
 import com.cloudy.player.data.multi.MultiSourceRepository
 import com.cloudy.player.data.netease.*
 import com.cloudy.player.ui.visual.*
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
@@ -78,7 +87,7 @@ internal fun SearchScreen(
 
   Column(Modifier.fillMaxSize().imePadding().padding(top = 4.dp)) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-      if (showingResults) IconButton(onClick = ::back, modifier = Modifier.size(36.dp)) {
+      if (showingResults) MochiIconButton(onClick = ::back, size = 36.dp, style = MochiButtonStyle.Text) {
         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", Modifier.size(21.dp))
       }
       GlassSurface(Modifier.weight(1f), corner = 20.dp, elevation = 0.dp) {
@@ -93,7 +102,7 @@ internal fun SearchScreen(
           decorationBox = { field ->
             Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).padding(start = 4.dp, end = 4.dp),
               verticalAlignment = Alignment.CenterVertically) {
-              IconButton(onClick = { submit(q) }, modifier = Modifier.size(34.dp)) {
+              MochiIconButton(onClick = { submit(q) }, size = 34.dp, style = MochiButtonStyle.Text) {
                 Icon(Icons.Rounded.Search, "搜索", Modifier.size(19.dp), tint = colors.onSurfaceVariant)
               }
               Box(Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 5.dp)) {
@@ -102,7 +111,7 @@ internal fun SearchScreen(
                   color = colors.onSurfaceVariant)
                 field()
               }
-              if (state.field.text.isNotEmpty()) IconButton(modifier = Modifier.size(34.dp),
+              if (state.field.text.isNotEmpty()) MochiIconButton(size = 34.dp, style = MochiButtonStyle.Text,
                 onClick = { state.edit(TextFieldValue()) }) {
                 Icon(Icons.Rounded.Clear, "清空输入", Modifier.size(18.dp))
               }
@@ -128,12 +137,23 @@ internal fun SearchScreen(
 private fun SearchHistory(history: List<String>, save: (List<String>) -> Unit, submit: (String) -> Unit) {
   var confirm by remember { mutableStateOf(false) }
   val bottom = LocalBottomContentPadding.current
-  LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp),
-    contentPadding = PaddingValues(bottom = bottom + 20.dp)) {
+  val listState = rememberLazyListState()
+  val overscroll = rememberCloudyOverscrollEffect()
+  LazyColumn(
+    state = listState,
+    overscrollEffect = overscroll,
+    flingBehavior = MochiScrollDefaults.flingBehavior(),
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 14.dp)
+      .cloudyShortListBounce(overscroll, listState::canScrollAny)
+      .mochiListBehavior(listState, velocityBlur = false),
+    contentPadding = PaddingValues(bottom = bottom + 20.dp),
+  ) {
     item {
       Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("搜索历史", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        if (history.isNotEmpty()) TextButton(onClick = { confirm = true }) {
+        if (history.isNotEmpty()) MochiButton(onClick = { confirm = true }, style = MochiButtonStyle.Text) {
           Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(17.dp))
           Text(" 清空")
         }
@@ -148,7 +168,7 @@ private fun SearchHistory(history: List<String>, save: (List<String>) -> Unit, s
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(word, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        IconButton(onClick = { save(history - word) }, Modifier.size(38.dp)) {
+        MochiIconButton(onClick = { save(history - word) }, size = 38.dp, style = MochiButtonStyle.Text) {
           Icon(Icons.Rounded.Close, "删除记录 $word", Modifier.size(16.dp))
         }
       }
@@ -158,9 +178,9 @@ private fun SearchHistory(history: List<String>, save: (List<String>) -> Unit, s
     GlassSurface(Modifier.fillMaxWidth(0.86f), place = GlassPlace.DIALOG, source = LocalWindowScene.current) {
       Column(Modifier.padding(20.dp)) {
         Text("清空搜索历史？", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.align(Alignment.End)) {
-          TextButton(onClick = { confirm = false }) { Text("取消") }
-          TextButton(onClick = { confirm = false; save(emptyList()) }) { Text("清空") }
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          MochiButton(onClick = { confirm = false }, style = MochiButtonStyle.Text) { Text("取消") }
+          MochiButton(onClick = { confirm = false; save(emptyList()) }, style = MochiButtonStyle.Tonal) { Text("清空") }
         }
       }
     }
@@ -189,8 +209,18 @@ private fun Suggestions(
       if (artist != null) suggestions = page.copy(entries = artist.entries.take(1) + page.entries)
     }
   }
-  LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp),
-    contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+  val sugState = rememberLazyListState()
+  val sugOverscroll = rememberCloudyOverscrollEffect()
+  LazyColumn(
+    state = sugState,
+    overscrollEffect = sugOverscroll,
+    flingBehavior = MochiScrollDefaults.flingBehavior(),
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 10.dp)
+      .cloudyShortListBounce(sugOverscroll, sugState::canScrollAny),
+    contentPadding = PaddingValues(bottom = bottom + 16.dp),
+  ) {
     item {
       GlassSurface(Modifier.fillMaxWidth().popIn(fromTop = true), corner = 20.dp, elevation = 2.dp) {
         Column(Modifier.padding(6.dp)) {

@@ -1,5 +1,8 @@
 package com.cloudy.player.ui.visual
 
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.SpringSpec
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -21,6 +24,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import ui.feice.mochi.anim.MochiMotionTokens
+import ui.feice.mochi.anim.MochiSprings
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,9 +53,16 @@ import kotlin.math.max
 
 internal const val PANEL = 100
 
-internal fun motionMillis(base: Int, speed: Float): Int {
-  val safeSpeed = if (speed.isFinite()) speed.coerceIn(0.5f, 2f) else 1f
-  return (base / safeSpeed).roundToInt()
+private fun safeSpeed(speed: Float) = if (speed.isFinite()) speed.coerceIn(0.5f, 2f) else 1f
+
+internal fun motionMillis(base: Int, speed: Float) = (base / safeSpeed(speed)).roundToInt()
+
+// Angular frequency is proportional to sqrt(stiffness). Scaling frequency
+// keeps the original Mochi damping and overshoot even at a custom speed.
+internal fun FiniteAnimationSpec<Float>.atSpeed(speed: Float): FiniteAnimationSpec<Float> {
+  val factor = safeSpeed(speed)
+  if (factor == 1f || this !is SpringSpec<Float>) return this
+  return SpringSpec(dampingRatio, stiffness * factor * factor, visibilityThreshold)
 }
 
 // Slow start avoids a large first-frame jump while a new screen is mounting.
@@ -110,7 +123,7 @@ internal fun <T> MovingPage(
         val leavingPanel = fromOrder >= PANEL && toOrder < PANEL
 
         if (motion == MotionLevel.LITE) {
-          val enter = fadeIn(tween(ms(180), easing = CloudyEase))
+          val enter = fadeIn(MochiSprings.smooth(ms(180)))
           val exit = fadeOut(tween(ms(110), easing = FastOutLinearInEasing))
           (enter togetherWith exit).using(null)
         } else {
@@ -128,21 +141,24 @@ internal fun <T> MovingPage(
               else -> (-direction * 10).dp.roundToPx()
             }
           }
-          val enterDuration = ms(if (enteringPanel || leavingPanel) 330 else 235)
+          val pageSpring = MochiSprings.smooth<androidx.compose.ui.unit.IntOffset>(
+            durationMillis = ms(if (enteringPanel || leavingPanel) 350 else 280),
+          )
+          val enterDuration = ms(if (enteringPanel || leavingPanel) 320 else 235)
           val exitDuration = ms(if (enteringPanel || leavingPanel) 145 else 112)
 
-          val enter = slideInHorizontally(tween(enterDuration, easing = CloudyEase)) { enterShiftPx } +
+          val enter = slideInHorizontally(pageSpring) { enterShiftPx } +
             fadeIn(tween((enterDuration * 0.65f).toInt(), delayMillis = exitDuration / 3, easing = ExpandEase)) +
             if (enteringPanel) {
-              scaleIn(tween(enterDuration, easing = CloudyEase), initialScale = 0.975f)
+              scaleIn(MochiMotionTokens.Present.atSpeed(prefs.motionSpeed), initialScale = 0.97f)
             } else {
               EnterTransition.None
             }
 
-          val exit = slideOutHorizontally(tween(exitDuration, easing = FastOutLinearInEasing)) { exitShiftPx } +
+          val exit = slideOutHorizontally(pageSpring) { exitShiftPx } +
             fadeOut(tween(exitDuration, easing = FastOutLinearInEasing)) +
             if (leavingPanel) {
-              scaleOut(tween(exitDuration, easing = FastOutLinearInEasing), targetScale = 0.975f)
+              scaleOut(MochiMotionTokens.Settle.atSpeed(prefs.motionSpeed), targetScale = 0.97f)
             } else {
               ExitTransition.None
             }
@@ -157,7 +173,7 @@ internal fun <T> MovingPage(
   }
 }
 
-private val OverlayRoundedShape = RoundedCornerShape(24.dp)
+private val OverlayRoundedShape = MochiRoundedRectangle(24.dp)
 
 /**
  * Overlay panel that grows directly out of [anchorBounds] (e.g. top-right Settings gear)
@@ -185,14 +201,14 @@ internal fun GrowPanelOverlay(
       keepMounted = true
       when (motion) {
         MotionLevel.OFF -> progress.snapTo(1f)
-        MotionLevel.LITE -> progress.animateTo(1f, tween(ms(200), easing = CloudyEase))
-        MotionLevel.FULL -> progress.animateTo(1f, tween(ms(350), easing = ExpandEase))
+        MotionLevel.LITE -> progress.animateTo(1f, MochiSprings.smooth(ms(210)))
+        MotionLevel.FULL -> progress.animateTo(1f, MochiMotionTokens.Present.atSpeed(prefs.motionSpeed))
       }
     } else if (keepMounted) {
       when (motion) {
         MotionLevel.OFF -> progress.snapTo(0f)
-        MotionLevel.LITE -> progress.animateTo(0f, tween(ms(150), easing = FastOutLinearInEasing))
-        MotionLevel.FULL -> progress.animateTo(0f, tween(ms(215), easing = RetreatEase))
+        MotionLevel.LITE -> progress.animateTo(0f, MochiSprings.smooth(ms(160)))
+        MotionLevel.FULL -> progress.animateTo(0f, MochiMotionTokens.Settle.atSpeed(prefs.motionSpeed))
       }
       keepMounted = false
     }
@@ -281,14 +297,14 @@ internal fun CloudyGrowDialog(
       keepMounted = true
       when (motion) {
         MotionLevel.OFF -> progress.snapTo(1f)
-        MotionLevel.LITE -> progress.animateTo(1f, tween(ms(175), easing = CloudyEase))
-        MotionLevel.FULL -> progress.animateTo(1f, tween(ms(210), easing = CloudyEase))
+        MotionLevel.LITE -> progress.animateTo(1f, MochiSprings.smooth(ms(175)))
+        MotionLevel.FULL -> progress.animateTo(1f, MochiMotionTokens.Pop.atSpeed(prefs.motionSpeed))
       }
     } else if (keepMounted) {
       when (motion) {
         MotionLevel.OFF -> progress.snapTo(0f)
-        MotionLevel.LITE -> progress.animateTo(0f, tween(ms(135), easing = FastOutLinearInEasing))
-        MotionLevel.FULL -> progress.animateTo(0f, tween(ms(165), easing = RetreatEase))
+        MotionLevel.LITE -> progress.animateTo(0f, MochiSprings.smooth(ms(135)))
+        MotionLevel.FULL -> progress.animateTo(0f, MochiMotionTokens.QuickSettle.atSpeed(prefs.motionSpeed))
       }
       keepMounted = false
     }
@@ -370,11 +386,8 @@ internal fun Modifier.popIn(fromTop: Boolean = false): Modifier {
   val reveal = remember { Animatable(0f) }
   LaunchedEffect(motion) {
     when (motion) {
-      MotionLevel.LITE -> reveal.animateTo(1f, tween(ms(155), easing = CloudyEase))
-      MotionLevel.FULL -> reveal.animateTo(
-        1f,
-        tween(ms(if (fromTop) 185 else 260), easing = CloudyEase),
-      )
+      MotionLevel.LITE -> reveal.animateTo(1f, MochiSprings.smooth(ms(160)))
+      MotionLevel.FULL -> reveal.animateTo(1f, MochiMotionTokens.Pop.atSpeed(prefs.motionSpeed))
       MotionLevel.OFF -> reveal.snapTo(1f)
     }
   }

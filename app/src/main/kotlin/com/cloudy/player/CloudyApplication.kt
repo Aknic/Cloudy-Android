@@ -3,6 +3,7 @@ package com.cloudy.player
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
 import com.cloudy.player.data.bilibili.BilibiliMusicApi
 import com.cloudy.player.data.local.LocalMusicRepository
 import com.cloudy.player.data.multi.MultiAccountStore
@@ -47,10 +48,15 @@ class CloudyApplication : Application(), ImageLoaderFactory {
     multiSource = MultiSourceRepository(neteaseApi, qqMusicApi, bilibiliMusicApi, multiAccountStore,
       com.cloudy.player.data.multi.builtInSources(neteaseApi, qqMusicApi, bilibiliMusicApi))
     localMusicRepository = LocalMusicRepository(this)
-    playerController = PlayerController(this, neteaseApi, sessionStore, multiSource)
+    playerController = PlayerController(this, neteaseApi, sessionStore, multiSource, multiAccountStore, qqMusicApi)
   }
 
+  fun coverCacheDir(): File = File(cacheDir, "image_cache")
+
   override fun newImageLoader(): ImageLoader {
+    val coverLimitMb = runCatching { sessionStore.preferences.value.coverCacheMb }
+      .getOrDefault(256)
+      .coerceIn(64, 1024)
     val imageHttp = OkHttpClient.Builder()
       .addInterceptor { chain ->
         val req = chain.request()
@@ -93,6 +99,12 @@ class CloudyApplication : Application(), ImageLoaderFactory {
       .build()
     return ImageLoader.Builder(this)
       .okHttpClient(imageHttp)
+      .diskCache {
+        DiskCache.Builder()
+          .directory(coverCacheDir())
+          .maxSizeBytes(coverLimitMb * 1048576L)
+          .build()
+      }
       .crossfade(false)
       .build()
   }

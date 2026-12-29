@@ -1,5 +1,10 @@
 package com.cloudy.player.ui.visual
 
+import androidx.compose.material3.MaterialTheme
+import ui.feice.mochi.effect.glass.MochiBackdrop
+import ui.feice.mochi.effect.glass.mochiBackdropSource
+import ui.feice.mochi.effect.glass.rememberMochiBackdrop
+
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
@@ -32,19 +37,33 @@ internal class GlassSource(
   val layer: GraphicsLayer,
   val hasText: Boolean,
   val underlay: GlassSource?,
+  val mochi: MochiBackdrop?,
+  val retainWallpaper: Boolean,
 ) {
   var origin by mutableStateOf(Offset.Zero)
 }
 
 @Composable
-internal fun rememberGlassSource(hasText: Boolean = false, underlay: GlassSource? = null): GlassSource {
+internal fun rememberGlassSource(
+  hasText: Boolean = false, underlay: GlassSource? = null,
+  style: GlassStyle = LocalGlassStyle.current, retainWallpaper: Boolean = false,
+): GlassSource {
   val layer = rememberGraphicsLayer()
-  return remember(layer, hasText, underlay) { GlassSource(layer, hasText, underlay) }
+  val mochi = if (style.enabled && style.prefs.mochiGlass && Build.VERSION.SDK_INT >= 29)
+    rememberMochiBackdrop(MaterialTheme.colorScheme.background) else null
+  return remember(layer, hasText, underlay, mochi, retainWallpaper) {
+    GlassSource(layer, hasText, underlay, mochi, retainWallpaper)
+  }
 }
 
 internal fun Modifier.recordGlass(source: GlassSource?): Modifier {
-  if (source == null || Build.VERSION.SDK_INT < 31) return this
-  return onGloballyPositioned { source.origin = it.positionOnScreen() }.drawWithContent {
+  if (source == null) return this
+  // Only the settings transition reuses the wallpaper as a separate drawing layer.
+  // For live pages and popup windows, a single renderer owns the capture.
+  val capture = mochiBackdropSource(source.mochi)
+  if (source.mochi != null && !source.retainWallpaper) return capture
+  if (Build.VERSION.SDK_INT < 31 && !source.retainWallpaper) return capture
+  return capture.onGloballyPositioned { source.origin = it.positionOnScreen() }.drawWithContent {
     source.layer.record { this@drawWithContent.drawContent() }
     drawLayer(source.layer)
   }

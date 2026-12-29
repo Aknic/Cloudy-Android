@@ -21,6 +21,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.cloudy.player.ui.mochi.HorizontalScrollTouchSlop
+import com.cloudy.player.ui.mochi.RestoreTouchSlop
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyHorizontalOverscrollEffect
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.effect.mask.mochiScrollFadeMask
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.effect.scroll.mochiScrollIndicator
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -167,8 +179,17 @@ internal fun WikiPane(
         return
       }
 
+      val wikiListState = rememberLazyListState()
+      val wikiOverscroll = rememberCloudyOverscrollEffect()
       LazyColumn(
-        modifier = modifier.fillMaxSize().fadePage(top = 0.dp, bottom = 0.dp, span = 14.dp, bottomSpan = 16.dp),
+        state = wikiListState,
+        overscrollEffect = wikiOverscroll,
+        flingBehavior = MochiScrollDefaults.flingBehavior(),
+        modifier = modifier
+          .fillMaxSize()
+          .fadePage(top = 0.dp, bottom = 0.dp, span = 14.dp, bottomSpan = 16.dp)
+          .cloudyShortListBounce(wikiOverscroll, wikiListState::canScrollAny)
+          .mochiScrollIndicator(wikiListState),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
@@ -300,13 +321,27 @@ internal fun WikiPane(
         if (data.similar.isNotEmpty()) {
           item(key = "similar_hdr") { WikiHeading("相似歌曲") }
           item(key = "similar_row") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              items(data.similar, key = { "sim_${it.id}" }) { song ->
-                WikiSongCard(
-                  song = song,
-                  opening = openingSongId == song.id,
-                  onClick = { openSimilarSong(song) },
-                )
+            val simState = rememberLazyListState()
+            val simOverscroll = rememberCloudyHorizontalOverscrollEffect()
+            HorizontalScrollTouchSlop(multiplier = 1.9f) {
+              LazyRow(
+                state = simState,
+                overscrollEffect = simOverscroll,
+                flingBehavior = MochiScrollDefaults.flingBehavior(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                  .cloudyShortListBounce(simOverscroll, simState::canScrollAny, vertical = false)
+                  .mochiScrollFadeMask(simState, extent = 14.dp, vertical = false),
+              ) {
+                items(data.similar, key = { "sim_${it.id}" }) { song ->
+                  RestoreTouchSlop {
+                    WikiSongCard(
+                      song = song,
+                      opening = openingSongId == song.id,
+                      onClick = { openSimilarSong(song) },
+                    )
+                  }
+                }
               }
             }
           }
@@ -328,14 +363,28 @@ internal fun WikiPane(
         if (data.playlists.isNotEmpty()) {
           item(key = "playlists_hdr") { WikiHeading("相关歌单") }
           item(key = "playlists_row") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              items(data.playlists, key = { "wpl_${it.id}" }) { pl ->
-                WikiPlaylistCard(
-                  playlist = pl,
-                  onClick = {
-                    onOpenPlaylist(Playlist(id = pl.id, name = pl.name, coverUrl = pl.coverUrl))
-                  },
-                )
+            val plState = rememberLazyListState()
+            val plOverscroll = rememberCloudyHorizontalOverscrollEffect()
+            HorizontalScrollTouchSlop(multiplier = 1.9f) {
+              LazyRow(
+                state = plState,
+                overscrollEffect = plOverscroll,
+                flingBehavior = MochiScrollDefaults.flingBehavior(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                  .cloudyShortListBounce(plOverscroll, plState::canScrollAny, vertical = false)
+                  .mochiScrollFadeMask(plState, extent = 14.dp, vertical = false),
+              ) {
+                items(data.playlists, key = { "wpl_${it.id}" }) { pl ->
+                  RestoreTouchSlop {
+                    WikiPlaylistCard(
+                      playlist = pl,
+                      onClick = {
+                        onOpenPlaylist(Playlist(id = pl.id, name = pl.name, coverUrl = pl.coverUrl))
+                      },
+                    )
+                  }
+                }
               }
             }
           }
@@ -481,7 +530,8 @@ private fun WikiCreditsCard(credits: List<WikiCredit>) {
   Column(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(14.dp))
+      .mochiPressDeform()
+      .clip(MochiRoundedRectangle(14.dp))
       .background(Color.White.copy(alpha = 0.08f))
       .padding(horizontal = 14.dp, vertical = 4.dp),
   ) {
@@ -535,7 +585,8 @@ private fun WikiArtistCard(
   Column(
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(14.dp))
+      .mochiPressDeform()
+      .clip(MochiRoundedRectangle(14.dp))
       .background(Color.White.copy(alpha = 0.08f))
       .animateContentSize()
       .padding(12.dp),
@@ -639,7 +690,7 @@ private fun WikiSongCard(song: WikiSong, opening: Boolean, onClick: () -> Unit) 
       modifier = Modifier
         .fillMaxWidth()
         .aspectRatio(1f)
-        .clip(RoundedCornerShape(12.dp))
+        .clip(MochiRoundedRectangle(12.dp))
         .background(Color.White.copy(alpha = 0.10f)),
       contentAlignment = Alignment.Center,
     ) {
@@ -697,7 +748,7 @@ private fun WikiPlaylistCard(playlist: WikiPlaylist, onClick: () -> Unit) {
       modifier = Modifier
         .fillMaxWidth()
         .aspectRatio(1f)
-        .clip(RoundedCornerShape(12.dp))
+        .clip(MochiRoundedRectangle(12.dp))
         .background(Color.White.copy(alpha = 0.10f)),
       contentAlignment = Alignment.Center,
     ) {

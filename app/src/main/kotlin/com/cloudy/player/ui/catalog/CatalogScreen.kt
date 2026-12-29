@@ -28,6 +28,15 @@ import com.cloudy.player.ui.components.TrackRow
 import com.cloudy.player.ui.playlist.ThreadSheet
 import com.cloudy.player.ui.playlist.countLabel
 import com.cloudy.player.ui.visual.*
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -113,35 +122,51 @@ internal fun CatalogScreen(page: CatalogPage, currentTrackId: Long?, back: () ->
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
     EdgeBar {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+        MochiIconButton(onClick = back, style = MochiButtonStyle.Text) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
         Text(if (page.list.firstVisibleItemIndex > 0) entry.title else if (artist) "歌手主页" else "专辑详情",
           modifier = Modifier.padding(end = 18.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
           style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
       }
     }
-    LazyColumn(Modifier.fillMaxSize().fadePage(top = 0.dp), state = page.list,
-      contentPadding = PaddingValues(bottom = inset + 24.dp)) {
+    val fullMotion = !prefs.powerSaver && prefs.motionLevel == MotionLevel.FULL
+    val catOverscroll = rememberCloudyOverscrollEffect()
+    LazyColumn(
+      Modifier
+        .fillMaxSize()
+        .fadePage(top = 0.dp)
+        .cloudyShortListBounce(catOverscroll, page.list::canScrollAny)
+        .mochiListBehavior(page.list, velocityBlur = fullMotion),
+      state = page.list,
+      overscrollEffect = catOverscroll,
+      flingBehavior = MochiScrollDefaults.flingBehavior(),
+      contentPadding = PaddingValues(bottom = inset + 24.dp),
+    ) {
       item {
         CatalogHeader(page, songs, play = { play(0) }, shuffle = { play(songs.indices.random(), true) },
           comments = { comments = true }, download = { downloads = true })
-        if (!artist && songs.size < all.size) TextButton({
+        if (!artist && songs.size < all.size) MochiButton({
           state.app.sessionStore.updatePreferences { it.copy(hiddenAlbumSongs = it.hiddenAlbumSongs - all.map { s -> s.id }.toSet()) }
-        }) { Text("恢复隐藏的 ${all.size - songs.size} 首歌") }
-        if (artist) CompactTabs(if (isNetease) listOf("热门","最新","专辑","动态") else listOf("热门","最新","专辑"), tab,
-          Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { page.tab = it }
+        }, style = MochiButtonStyle.Text) { Text("恢复隐藏的 ${all.size - songs.size} 首歌") }
+        if (artist) SingleChoiceChips(
+          labels = if (isNetease) listOf("热门", "最新", "专辑", "动态") else listOf("热门", "最新", "专辑"),
+          selected = tab,
+          modifier = Modifier.fillMaxWidth(),
+          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+          spacing = 8.dp,
+        ) { page.tab = it }
         else if (all.isNotEmpty()) {
           val minutes = all.sumOf { it.durationMs } / 60000L
           Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("共 ${all.size} 首" + if (minutes > 0) "  ·  $minutes 分钟" else "",
               Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            IconButton({ play(songs.indices.random(), true) }, enabled = songs.isNotEmpty()) {
+            MochiIconButton({ play(songs.indices.random(), true) }, enabled = songs.isNotEmpty(), style = MochiButtonStyle.Text) {
               Icon(Icons.Rounded.Shuffle, "随机播放", Modifier.size(20.dp))
             }
           }
         }
       }
       when {
-        failed -> item { TextButton({ retry++ }) { Text("加载失败，点击重试") } }
+        failed -> item { MochiButton({ retry++ }, style = MochiButtonStyle.Text) { Text("加载失败，点击重试") } }
         profile == null || tab == 1 && page.latest == null || tab == 2 && page.albums == null ||
           tab == 3 && page.events == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(18.dp)) }
         tab == 3 -> {
@@ -162,7 +187,7 @@ internal fun CatalogScreen(page: CatalogPage, currentTrackId: Long?, back: () ->
               Text(album.title, Modifier.padding(start = 14.dp), fontWeight = FontWeight.SemiBold)
             }
           }
-          if (page.more) item { TextButton({ page.offset = page.albums.orEmpty().size }) { Text("加载更多专辑") } }
+          if (page.more) item { MochiButton({ page.offset = page.albums.orEmpty().size }, style = MochiButtonStyle.Tonal) { Text("加载更多专辑") } }
         }
         else -> {
           if (songs.isEmpty()) item { Text("暂无曲目", Modifier.padding(20.dp)) }
@@ -349,9 +374,16 @@ private fun AlbumDownload(tracks: List<Track>, dismiss: () -> Unit) {
     Column(Modifier.padding(16.dp)) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("下载专辑", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        IconButton(dismiss) { Icon(Icons.Rounded.Close, "关闭") }
+        MochiIconButton(dismiss, style = MochiButtonStyle.Text) { Icon(Icons.Rounded.Close, "关闭") }
       }
-      LazyColumn(Modifier.weight(1f, fill = false)) {
+      val dlState = rememberLazyListState()
+      val dlOverscroll = rememberCloudyOverscrollEffect()
+      LazyColumn(
+        Modifier.weight(1f, fill = false).cloudyShortListBounce(dlOverscroll, dlState::canScrollAny),
+        state = dlState,
+        overscrollEffect = dlOverscroll,
+        flingBehavior = MochiScrollDefaults.flingBehavior(),
+      ) {
         items(tracks) { song ->
           val checked = song.id in selected
           Row(Modifier.fillMaxWidth().clickable { selected = if (checked) selected - song.id else selected + song.id },
@@ -363,7 +395,7 @@ private fun AlbumDownload(tracks: List<Track>, dismiss: () -> Unit) {
       }
       Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ selected = if (selected == ids) emptySet() else ids }) {
+        MochiButton({ selected = if (selected == ids) emptySet() else ids }, style = MochiButtonStyle.Text) {
           Text(if (selected == ids) "取消全选" else "全选")
         }
         ActionPill(Icons.Rounded.Download, "下载 ${selected.size} 首", emphasized = true, enabled = selected.isNotEmpty()) {
@@ -403,28 +435,38 @@ internal fun QqComments(album: Long, track: Track? = null, dismiss: () -> Unit) 
     GlassSurface(Modifier.fillMaxWidth(.92f).heightIn(max=530.dp),place=GlassPlace.DIALOG,
       corner=24.dp,source=LocalWindowScene.current,elevation=0.dp) {
       Column(Modifier.padding(16.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
+        Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(if (track == null) "专辑评论" else "歌曲评论",fontWeight=FontWeight.Bold)
-          CompactTabs(listOf("精彩","最新"),tab,Modifier.weight(1f)) { tab=it }
-          IconButton(dismiss) { Icon(Icons.Rounded.Close,"关闭") }
+          SingleChoiceChips(listOf("精彩","最新"), tab, Modifier.weight(1f), spacing = 6.dp) { tab = it }
+          MochiIconButton(dismiss, style = MochiButtonStyle.Text) { Icon(Icons.Rounded.Close,"关闭") }
         }
         when {
-          failed && comments == null -> TextButton({ retry++ }) { Text("加载失败，点击重试") }
+          failed && comments == null -> MochiButton({ retry++ }, style = MochiButtonStyle.Text) { Text("加载失败，点击重试") }
           comments == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
           comments.isNullOrEmpty() -> Text("暂无评论")
-          else -> LazyColumn(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            if (track != null) item {
-              Text(track.name + (total?.let { " · $it 条" } ?: ""), style = MaterialTheme.typography.labelMedium)
-            }
-            items(comments.orEmpty()) { (nick,body) ->
-              Column {
-                Text(nick,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                Text(body,style=MaterialTheme.typography.bodyMedium)
+          else -> {
+            val commentState = rememberLazyListState()
+            val commentOverscroll = rememberCloudyOverscrollEffect()
+            LazyColumn(
+              Modifier.cloudyShortListBounce(commentOverscroll, commentState::canScrollAny),
+              state = commentState,
+              overscrollEffect = commentOverscroll,
+              flingBehavior = MochiScrollDefaults.flingBehavior(),
+              verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              if (track != null) item {
+                Text(track.name + (total?.let { " · $it 条" } ?: ""), style = MaterialTheme.typography.labelMedium)
               }
-            }
-            if (cursor.isNotEmpty()) item {
-              TextButton({ if (failed) retry++ else page++ }, enabled = !loading) {
-                Text(if (failed) "加载失败，重试" else if (loading) "加载中…" else "加载更多")
+              items(comments.orEmpty()) { (nick, body) ->
+                Column {
+                  Text(nick, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                  Text(body, style = MaterialTheme.typography.bodyMedium)
+                }
+              }
+              if (cursor.isNotEmpty()) item {
+                MochiButton({ if (failed) retry++ else page++ }, enabled = !loading, style = MochiButtonStyle.Text) {
+                  Text(if (failed) "加载失败，重试" else if (loading) "加载中…" else "加载更多")
+                }
               }
             }
           }

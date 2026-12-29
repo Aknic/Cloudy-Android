@@ -40,8 +40,22 @@ import com.cloudy.player.player.SLEEP_TIMER_AFTER_SONG
 import com.cloudy.player.player.SLEEP_TIMER_OFF
 import com.cloudy.player.player.SleepTimerChoices
 import com.cloudy.player.player.formatSleepTimerStatus
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.effect.symbol.*
+import ui.feice.mochi.effect.content.MochiBlurText
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.basic.MochiSlider
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.roundToInt
 
 @Composable
 internal fun PlayerActions(track: Track, open: (String, Rect?) -> Unit) {
@@ -57,16 +71,20 @@ internal fun PlayerActions(track: Track, open: (String, Rect?) -> Unit) {
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      IconButton(
+      MochiIconButton(
         onClick = { open("devices", device.rect) },
-        modifier = Modifier.size(48.dp).onGloballyPositioned { device.rect = it.boundsInWindow() },
+        size = 48.dp,
+        style = MochiButtonStyle.Text,
+        modifier = Modifier.onGloballyPositioned { device.rect = it.boundsInWindow() },
       ) {
         Icon(Icons.Rounded.Headphones, "切换播放设备")
       }
       if (!track.isLocal) {
-        IconButton(
+        MochiIconButton(
           onClick = { open("add", add.rect) },
-          modifier = Modifier.size(48.dp).onGloballyPositioned { add.rect = it.boundsInWindow() },
+          size = 48.dp,
+          style = MochiButtonStyle.Text,
+          modifier = Modifier.onGloballyPositioned { add.rect = it.boundsInWindow() },
         ) {
           Icon(Icons.Rounded.AddCircleOutline, "加入歌单")
         }
@@ -77,7 +95,7 @@ internal fun PlayerActions(track: Track, open: (String, Rect?) -> Unit) {
       val roomAnchor = remember { BoundsRef() }
       Box(Modifier.size(58.dp).onGloballyPositioned { roomAnchor.rect = it.boundsInWindow() },
         contentAlignment = Alignment.Center) {
-        if (room.active) IconButton({ open("together", roomAnchor.rect) }, Modifier.size(54.dp)) {
+        if (room.active) MochiIconButton({ open("together", roomAnchor.rect) }, size = 54.dp, style = MochiButtonStyle.Text) {
           TogetherFaces(room, 25.dp)
         }
       }
@@ -89,9 +107,11 @@ internal fun PlayerActions(track: Track, open: (String, Rect?) -> Unit) {
         Spacer(Modifier.size(48.dp))
       }
       if (isNetease || track.platform == MusicPlatform.QQ || track.platform == MusicPlatform.BILIBILI) {
-        IconButton(
+        MochiIconButton(
           onClick = { open("comments", comments.rect) },
-          modifier = Modifier.size(48.dp).onGloballyPositioned { comments.rect = it.boundsInWindow() },
+          size = 48.dp,
+          style = MochiButtonStyle.Text,
+          modifier = Modifier.onGloballyPositioned { comments.rect = it.boundsInWindow() },
         ) {
           Icon(Icons.Rounded.ChatBubbleOutline, "歌曲评论")
         }
@@ -103,19 +123,38 @@ internal fun PlayerActions(track: Track, open: (String, Rect?) -> Unit) {
 }
 
 @Composable
-internal fun Action(icon: ImageVector, title: String, click: () -> Unit) {
-  Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp).clip(RoundedCornerShape(12.dp))
-    .clickable(onClick = click).heightIn(min = 43.dp).padding(horizontal = 10.dp, vertical = 7.dp),
-    verticalAlignment = Alignment.CenterVertically) {
-    Icon(icon,null, Modifier.size(19.dp), tint = LocalContentColor.current.copy(.66f))
-    Text(title,Modifier.padding(start = 13.dp),style = MaterialTheme.typography.bodyMedium)
+private fun MenuArtwork(track: Track) {
+  val url = track.coverUrl(200)
+  Box(Modifier.size(42.dp).clip(MochiRoundedRectangle(9.dp))
+    .background(LocalContentColor.current.copy(.075f)), contentAlignment = Alignment.Center) {
+    if (url.isBlank()) MochiSymbol(Icons.Rounded.MusicNote, null, tint = LocalContentColor.current.copy(.65f))
+    else AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
   }
+}
+
+@Composable
+internal fun Action(icon: ImageVector, title: String, click: () -> Unit) {
+  MenuRow(icon, title, "", click)
+}
+
+@Composable
+private fun MenuRow(icon: ImageVector, label: String, detail: String, click: () -> Unit) {
+  val ink = LocalContentColor.current
+  MochiListRow(
+    title = label, onClick = click,
+    modifier = Modifier.padding(horizontal = 6.dp).clip(MochiRoundedRectangle(13.dp)),
+    leading = { MochiSymbol(icon, null, size = 19.dp, tint = ink.copy(.68f)) },
+    trailing = if (detail.isEmpty()) null else ({
+      MochiBlurText(detail, Modifier.widthIn(max = 112.dp), color = ink.copy(.63f),
+        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }),
+  )
 }
 
 @Composable
 internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, playback: PlaybackUiState,
   position: StateFlow<Long>, prefs: AppPreferences, background: () -> Unit,
-  translation: () -> Unit, queue: () -> Unit, onQuality: (AudioQuality) -> Unit) {
+  translation: () -> Unit, roman: () -> Unit, queue: () -> Unit, onQuality: (AudioQuality) -> Unit) {
   if (menu.isEmpty()) return
   val track = playback.currentTrack ?: return
   if (menu == "together") {
@@ -146,7 +185,6 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
     else -> null
   }
   val link = track.shareUrl()
-  val text = "《${track.name}》 · ${track.artistNames()}  $link"
   val lines = playback.lyrics.filter { it.text.isNotBlank() }
   var line by remember(track.id, lines) { mutableIntStateOf(lines.indexOfLast { it.startMs <= position.value }.coerceAtLeast(0)) }
   var image by remember(track.id) { mutableStateOf<android.net.Uri?>(null) }
@@ -158,6 +196,13 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
         .onFailure { catalog.toast("无法生成图片") }
       busy = false
     }
+  }
+  if (menu == "share") {
+    MusicShareSheet(track, link, image, busy, onText = { image = null },
+      onCard = { if (!busy) create(null) },
+      onLyrics = if (lines.isEmpty()) null else ({ show("lyrics") }),
+      onDismiss = { show("") }, notify = catalog::toast)
+    return
   }
   var sleepClockTick by remember(playback.sleepTimerMinutes, playback.sleepTimerEndElapsedMs) {
     mutableLongStateOf(SystemClock.elapsedRealtime())
@@ -178,16 +223,16 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
 
   AnchoredGlassMenu(anchor, { show("") }, back) { close ->
     Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 3.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-      if (menu != root) IconButton({ back?.invoke() }, Modifier.size(36.dp)) {
+      if (menu != root) MochiIconButton({ back?.invoke() }, size = 36.dp, style = MochiButtonStyle.Text) {
         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回上一级", Modifier.size(20.dp))
       }
-      AsyncImage(track.coverUrl(200), null, Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+      MenuArtwork(track)
       Column(Modifier.weight(1f).padding(start = 10.dp)) {
         Text(track.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(track.artistNames(), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
           color = LocalContentColor.current.copy(.68f))
       }
-      IconButton(close, Modifier.size(40.dp)) { Icon(Icons.Rounded.Close,"关闭", Modifier.size(19.dp)) }
+      MochiIconButton(close, size = 40.dp, style = MochiButtonStyle.Text) { Icon(Icons.Rounded.Close,"关闭", Modifier.size(19.dp)) }
     }
     HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), color = LocalContentColor.current.copy(.10f))
     if (menu == "add") {
@@ -196,6 +241,7 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
     }
     if (menu == "more") MenuSearch(query, "搜索菜单") { query = it }
     val scroll = key(menu, query) { rememberScrollState() }
+    val menuOverscroll = rememberCloudyOverscrollEffect()
     val ink = LocalContentColor.current
     Column(Modifier.fillMaxWidth().weight(1f, fill = false).drawWithContent {
       drawContent()
@@ -205,7 +251,8 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
         val x = size.width - 5.dp.toPx()
         drawLine(ink.copy(.32f), Offset(x, y), Offset(x, y + thumb), 2.5.dp.toPx(), StrokeCap.Round)
       }
-    }.verticalScroll(scroll)) {
+    }.cloudyShortListBounce(menuOverscroll, scroll::canScrollAny)
+      .verticalScroll(scroll, flingBehavior = MochiScrollDefaults.flingBehavior(), overscrollEffect = menuOverscroll)) {
       when (menu) {
         "more" -> {
           val actions = buildList<MenuAction> {
@@ -223,6 +270,12 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
               action(0, Icons.Rounded.GraphicEq, "音质 · $level") { show("quality") }
             }
             action(0, Icons.Rounded.Subtitles, if (prefs.showTranslation) "歌词 · 切换至原文" else "歌词 · 显示翻译") { translation(); close() }
+            action(0, Icons.Rounded.Translate, if (prefs.showRoman) "罗马音 · 隐藏音译" else "罗马音 · 显示罗马音") { roman(); close() }
+            action(
+              0,
+              Icons.Rounded.FormatSize,
+              "歌词字号 · 原${(prefs.lyricFontScale * 100).roundToInt()}% / 译${(prefs.lyricTranslationScale * 100).roundToInt()}% / 音${(prefs.lyricRomanScale * 100).roundToInt()}%",
+            ) { show("lyric_size") }
             action(0, Icons.Rounded.Wallpaper, "切换背景 · ${prefs.backdropMode.label}") { background() }
             action(0, Icons.Rounded.Bedtime, "定时关闭 · $sleepStatusLabel") { show("sleep") }
             if (track.canShareRoom() || room.active)
@@ -245,8 +298,8 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
           actions.forEachIndexed { index, item ->
             if (index > 0 && item.group != actions[index - 1].group)
               HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), color = ink.copy(.11f))
-            if (item.title == "一起听") TogetherRow(item.icon, item.title, room.label, item.run)
-            else Action(item.icon, item.title, item.run)
+            val title = if (item.title == "一起听" && room.label.isNotEmpty()) "一起听 · " + room.label else item.title
+            MenuRow(item.icon, title.substringBefore(" · "), title.substringAfter(" · ", ""), item.run)
           }
         }
         "devices" -> OutputChoices(close)
@@ -315,6 +368,70 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
             }
           }
         }
+        "lyric_size" -> {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            LyricSizeSliderItem(
+              title = "原文歌词字号",
+              value = prefs.lyricFontScale,
+              range = 0.75f..1.50f,
+              onValueChange = { v ->
+                val next = (v.coerceIn(0.75f, 1.50f) * 100f).roundToInt() / 100f
+                if (next != prefs.lyricFontScale) {
+                  app.sessionStore.updatePreferences { it.copy(lyricFontScale = next) }
+                }
+              },
+            )
+            LyricSizeSliderItem(
+              title = "翻译歌词字号",
+              value = prefs.lyricTranslationScale,
+              range = 0.70f..1.60f,
+              onValueChange = { v ->
+                val next = (v.coerceIn(0.70f, 1.60f) * 100f).roundToInt() / 100f
+                if (next != prefs.lyricTranslationScale) {
+                  app.sessionStore.updatePreferences { it.copy(lyricTranslationScale = next) }
+                }
+              },
+            )
+            LyricSizeSliderItem(
+              title = "罗马音字号",
+              value = prefs.lyricRomanScale,
+              range = 0.70f..1.60f,
+              onValueChange = { v ->
+                val next = (v.coerceIn(0.70f, 1.60f) * 100f).roundToInt() / 100f
+                if (next != prefs.lyricRomanScale) {
+                  app.sessionStore.updatePreferences { it.copy(lyricRomanScale = next) }
+                }
+              },
+            )
+            val isDefault = prefs.lyricFontScale == 1.0f &&
+              prefs.lyricTranslationScale == 1.0f &&
+              prefs.lyricRomanScale == 1.0f
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.End,
+            ) {
+              MochiButton(
+                onClick = {
+                  app.sessionStore.updatePreferences {
+                    it.copy(
+                      lyricFontScale = 1.0f,
+                      lyricTranslationScale = 1.0f,
+                      lyricRomanScale = 1.0f,
+                    )
+                  }
+                  catalog.toast("已恢复默认歌词字号")
+                },
+                enabled = !isDefault,
+                style = MochiButtonStyle.Tonal,
+              ) {
+                Text("恢复默认")
+              }
+            }
+          }
+        }
         "lyrics" -> {
           Text("选择一句歌词",Modifier.padding(16.dp),fontWeight = FontWeight.Bold)
           lines.forEachIndexed { index, lyric ->
@@ -324,24 +441,38 @@ internal fun PlayerMenu(menu: String, show: (String) -> Unit, anchor: Rect?, pla
             }
           }
         }
-        else -> {
-          if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-          if (image != null) {
-            AsyncImage(image,"图文预览",Modifier.fillMaxWidth().height(235.dp).padding(8.dp))
-            Action(Icons.Rounded.Link,"切换为文字分享") { image = null }
-          }
-          listOf("QQ 好友","QQ 空间","微信好友","朋友圈","系统分享").forEach { target ->
-            Action(Icons.Rounded.Share,target) { sendMusic(context, target, text, image) }
-          }
-          if (link.isNotEmpty()) Action(Icons.Rounded.ContentCopy,"复制分享链接") {
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("歌曲",link))
-            catalog.toast("链接已复制")
-          }
-          Action(Icons.Rounded.Image,"图文分享 · 歌曲卡片") { if(!busy) create(null) }
-          if (lines.isNotEmpty()) Action(Icons.Rounded.FormatQuote,"图文分享 · 歌词图片") { show("lyrics") }
-        }
       }
     }
+  }
+}
+
+@Composable
+private fun LyricSizeSliderItem(
+  title: String,
+  value: Float,
+  range: ClosedFloatingPointRange<Float>,
+  onValueChange: (Float) -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+      Text(
+        "${(value.coerceIn(range.start, range.endInclusive) * 100f).roundToInt()}%",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+      )
+    }
+    MochiSlider(
+      value = value.coerceIn(range.start, range.endInclusive),
+      onValueChange = onValueChange,
+      valueRange = range,
+      modifier = Modifier.fillMaxWidth(),
+    )
   }
 }
 
@@ -380,9 +511,19 @@ internal fun TrackMoreMenu(
   }
 
   val link = track.shareUrl()
-  val shareText = buildString {
-    append("《${track.name}》 · ${track.artistNames()}")
-    if (link.isNotBlank()) append("  $link")
+  if (subPage == "share") {
+    MusicShareSheet(track, link, shareImage, shareBusy, onText = { shareImage = null },
+      onCard = {
+        if (!shareBusy) {
+          shareBusy = true
+          scope.launch {
+            runCatching { musicCard(context, track, null) }.onSuccess { shareImage = it }
+              .onFailure { catalog.toast("无法生成歌曲卡片") }
+            shareBusy = false
+          }
+        }
+      }, onLyrics = null, onDismiss = onDismiss, notify = catalog::toast)
+    return
   }
   val backAction: (() -> Unit)? = if (subPage != "root") ({ subPage = "root" }) else null
 
@@ -392,16 +533,11 @@ internal fun TrackMoreMenu(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       if (subPage != "root") {
-        IconButton({ subPage = "root" }, Modifier.size(36.dp)) {
+        MochiIconButton({ subPage = "root" }, size = 36.dp, style = MochiButtonStyle.Text) {
           Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回上一级", Modifier.size(20.dp))
         }
       }
-      AsyncImage(
-        track.coverUrl(200),
-        null,
-        Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)),
-        contentScale = ContentScale.Crop,
-      )
+      MenuArtwork(track)
       Column(Modifier.weight(1f).padding(start = 10.dp)) {
         Text(
           track.name,
@@ -418,44 +554,21 @@ internal fun TrackMoreMenu(
           color = LocalContentColor.current.copy(.68f),
         )
       }
-      IconButton(close, Modifier.size(40.dp)) { Icon(Icons.Rounded.Close, "关闭", Modifier.size(19.dp)) }
+      MochiIconButton(close, size = 40.dp, style = MochiButtonStyle.Text) { Icon(Icons.Rounded.Close, "关闭", Modifier.size(19.dp)) }
     }
     HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), color = LocalContentColor.current.copy(.10f))
 
     when (subPage) {
       "add" -> PlaylistPicker(track, close)
-      "share" -> {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-          if (shareBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-          if (shareImage != null) {
-            AsyncImage(shareImage, "图文预览", Modifier.fillMaxWidth().height(220.dp).padding(8.dp))
-            Action(Icons.Rounded.Link, "切换为文字分享") { shareImage = null }
-          }
-          listOf("QQ 好友", "QQ 空间", "微信好友", "朋友圈", "系统分享").forEach { target ->
-            Action(Icons.Rounded.Share, target) { sendMusic(context, target, shareText, shareImage) }
-          }
-          if (link.isNotEmpty()) {
-            Action(Icons.Rounded.ContentCopy, "复制分享链接") {
-              context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("歌曲", link))
-              catalog.toast("链接已复制")
-              close()
-            }
-          }
-          Action(Icons.Rounded.Image, "图文分享 · 歌曲卡片") {
-            if (!shareBusy) {
-              shareBusy = true
-              scope.launch {
-                runCatching { musicCard(context, track, null) }
-                  .onSuccess { shareImage = it }
-                  .onFailure { catalog.toast("无法生成歌曲卡片") }
-                shareBusy = false
-              }
-            }
-          }
-        }
-      }
       else -> {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        val actScroll = rememberScrollState()
+        val actOverscroll = rememberCloudyOverscrollEffect()
+        Column(
+          Modifier
+            .fillMaxWidth()
+            .cloudyShortListBounce(actOverscroll, actScroll::canScrollAny)
+            .verticalScroll(actScroll, flingBehavior = MochiScrollDefaults.flingBehavior(), overscrollEffect = actOverscroll),
+        ) {
           Action(Icons.Rounded.VerticalAlignTop, if (canPinTop) "置顶" else "置顶（已在顶部）") {
             if (canPinTop) onPinTop() else catalog.toast("该歌曲已在歌单顶部")
             close()
@@ -512,41 +625,51 @@ internal fun BiliComments(track: Track, dismiss: () -> Unit) {
       elevation = 0.dp,
     ) {
       Column(Modifier.padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Text("B站评论", fontWeight = FontWeight.Bold)
-          CompactTabs(listOf("热门", "最新"), tab, Modifier.weight(1f), place = GlassPlace.DIALOG) { tab = it }
-          IconButton(dismiss) { Icon(Icons.Rounded.Close, "关闭") }
+          SingleChoiceChips(listOf("热门", "最新"), tab, Modifier.weight(1f), spacing = 6.dp) { tab = it }
+          MochiIconButton(dismiss, style = MochiButtonStyle.Text) { Icon(Icons.Rounded.Close, "关闭") }
         }
         when {
-          failed && items == null -> TextButton({ retry++ }) { Text("加载失败，点击重试") }
+          failed && items == null -> MochiButton({ retry++ }, style = MochiButtonStyle.Text) { Text("加载失败，点击重试") }
           items == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
           items.isNullOrEmpty() -> Text("暂无评论", Modifier.padding(vertical = 16.dp))
-          else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item {
-              Text(track.name + (total?.let { " · $it 条" } ?: ""), style = MaterialTheme.typography.labelMedium)
-            }
-            items(items.orEmpty()) { entry ->
-              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  Text(
-                    entry.author,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(MusicPlatform.BILIBILI.brandColor),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  if (entry.likes > 0) {
-                    Text("${entry.likes} 赞", style = MaterialTheme.typography.labelSmall, color = LocalContentColor.current.copy(.55f))
-                  }
-                }
-                Text(entry.content, style = MaterialTheme.typography.bodyMedium)
-              }
-            }
-            if (hasMore) {
+          else -> {
+            val biliState = rememberLazyListState()
+            val biliOverscroll = rememberCloudyOverscrollEffect()
+            LazyColumn(
+              Modifier.cloudyShortListBounce(biliOverscroll, biliState::canScrollAny),
+              state = biliState,
+              overscrollEffect = biliOverscroll,
+              flingBehavior = MochiScrollDefaults.flingBehavior(),
+              verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
               item {
-                TextButton({ if (failed) retry++ else page++ }, enabled = !loading) {
-                  Text(if (failed) "加载失败，重试" else if (loading) "加载中…" else "加载更多")
+                Text(track.name + (total?.let { " · $it 条" } ?: ""), style = MaterialTheme.typography.labelMedium)
+              }
+              items(items.orEmpty()) { entry ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                      entry.author,
+                      Modifier.weight(1f),
+                      style = MaterialTheme.typography.labelMedium,
+                      color = Color(MusicPlatform.BILIBILI.brandColor),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    if (entry.likes > 0) {
+                      Text("${entry.likes} 赞", style = MaterialTheme.typography.labelSmall, color = LocalContentColor.current.copy(.55f))
+                    }
+                  }
+                  Text(entry.content, style = MaterialTheme.typography.bodyMedium)
+                }
+              }
+              if (hasMore) {
+                item {
+                  TextButton({ if (failed) retry++ else page++ }, enabled = !loading) {
+                    Text(if (failed) "加载失败，重试" else if (loading) "加载中…" else "加载更多")
+                  }
                 }
               }
             }
@@ -640,17 +763,27 @@ internal fun ColumnScope.PlaylistPicker(track: Track, close: () -> Unit) {
   }
 
   val ink = MaterialTheme.colorScheme.onSurface
-  CompactTabs(
+  SingleChoiceChips(
     labels = PickerPlatformTab.entries.map { it.label },
     selected = activeTab.ordinal,
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-    place = GlassPlace.DIALOG,
-    inset = true,
+    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    contentPadding = PaddingValues(horizontal = 12.dp),
+    spacing = 6.dp,
   ) { idx -> activeTab = PickerPlatformTab.entries[idx] }
   MenuSearch(query, "搜索${activeTab.label}歌单") { query = it }
   if (loading || adding) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-  LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+  val pickerState = rememberLazyListState()
+  val pickerOverscroll = rememberCloudyOverscrollEffect()
+  LazyColumn(
+    Modifier
+      .weight(1f)
+      .fillMaxWidth()
+      .cloudyShortListBounce(pickerOverscroll, pickerState::canScrollAny),
+    state = pickerState,
+    overscrollEffect = pickerOverscroll,
+    flingBehavior = MochiScrollDefaults.flingBehavior(),
+  ) {
     when (activeTab) {
       PickerPlatformTab.LOCAL -> {
         item(key = "create_agg") {
@@ -923,8 +1056,9 @@ private fun QqHeart(track: Track) {
       }
     }
   }) {
-    Icon(if (liked == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+    MochiSymbol(if (liked == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
       if (liked == true) "取消 QQ 喜欢" else if (uncertain) "列表不完整，点击加入 QQ 喜欢" else "加入 QQ 我喜欢的音乐",
+      modifier = Modifier.mochiSymbolEffect(MochiSymbolEffect.Bounce(), trigger = liked),
       tint = if (liked == true) HeartRed else Color.White.copy(if (busy) .55f else 1f))
   }
 }

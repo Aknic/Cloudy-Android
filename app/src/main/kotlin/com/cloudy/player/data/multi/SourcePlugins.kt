@@ -24,7 +24,7 @@ fun builtInSources(net: NeteaseApi, qq: QqMusicApi, bili: BilibiliMusicApi) = li
   SourcePlugin(MusicPlatform.QQ, "QQ 音乐", "日推、榜单、收藏与双语歌词",
     listOf(SearchKind.SONG, SearchKind.ARTIST, SearchKind.ALBUM, SearchKind.PLAYLIST),
     qq::search, { song, quality -> qq.getSongStream(song.effectiveSourceId, quality, song.fee > 0) },
-    { qq.getLyrics(it.effectiveSourceId) },
+    { qq.getLyrics(it.effectiveSourceId, it.qqSongId) },
     { summary ->
       when {
         summary.sourceId == "daily" -> qq.daily().let { check(it.isNotEmpty()); summary.copy(tracks = it, trackCount = it.size) }

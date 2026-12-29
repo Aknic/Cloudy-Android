@@ -48,6 +48,10 @@ import androidx.compose.ui.graphics.Color
 import coil.compose.AsyncImage
 import com.cloudy.player.data.netease.MusicPlatform
 import com.cloudy.player.data.netease.Track
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.shape.MochiRoundedRectangle
 
 @Composable
 fun TrackRow(
@@ -69,7 +73,7 @@ fun TrackRow(
   val moreRef = remember { BoundsRef() }
   val rowHighlight = if (isDragging) {
     Modifier
-      .clip(RoundedCornerShape(14.dp))
+      .clip(MochiRoundedRectangle(14.dp))
       .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
   } else Modifier
   Row(
@@ -111,7 +115,7 @@ fun TrackRow(
     Box(
       modifier = Modifier
         .size(46.dp)
-        .clip(RoundedCornerShape(10.dp))
+        .clip(MochiRoundedRectangle(10.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant),
       contentAlignment = Alignment.Center,
     ) {
@@ -211,11 +215,11 @@ fun TrackRow(
       }
     }
     if (onMoreClick != null) {
-      IconButton(
+      MochiIconButton(
         onClick = { onMoreClick(moreRef.rect) },
-        modifier = Modifier
-          .size(38.dp)
-          .onGloballyPositioned { moreRef.rect = it.boundsInWindow() },
+        size = 38.dp,
+        style = MochiButtonStyle.Text,
+        modifier = Modifier.onGloballyPositioned { moreRef.rect = it.boundsInWindow() },
       ) {
         Icon(
           imageVector = Icons.Rounded.MoreVert,
@@ -226,7 +230,7 @@ fun TrackRow(
       }
     }
     if (onRemove != null) {
-      IconButton(onClick = onRemove) {
+      MochiIconButton(onClick = onRemove, style = MochiButtonStyle.Text) {
         Icon(Icons.Rounded.Close, "从待播清单移除", tint = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }

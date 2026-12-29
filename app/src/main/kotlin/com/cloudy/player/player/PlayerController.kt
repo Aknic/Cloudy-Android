@@ -144,14 +144,17 @@ class PlayerController(
   private val api: NeteaseApi,
   private val sessionStore: SessionStore,
   private val multiSource: MultiSourceRepository? = null,
+  multiAccountStore: com.cloudy.player.data.multi.MultiAccountStore? = null,
+  qqApi: com.cloudy.player.data.qq.QqMusicApi? = null,
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-  internal val reports = PlaybackReports(sessionStore, scope)
+  internal val reports = PlaybackReports(sessionStore, scope, multiAccountStore, qqApi)
   internal val listeningWeek = ListeningWeek(context)
   private var radioJob: kotlinx.coroutines.Job? = null
   private var radioAdvance = false
   private var alternates = emptyList<String>()
   val weekDays = listeningWeek.days
+  suspend fun recentPlayedTracks(limit: Int = 80): List<Track> = listeningWeek.recentTracks(limit)
   private val imageLoader get() = context.imageLoader
 
   private val _state = MutableStateFlow(PlaybackUiState())
@@ -714,13 +717,19 @@ class PlayerController(
       return
     }
     val parsed = runCatching {
-      val raw = if (multiSource != null) multiSource.getLyrics(track) else api.getLyrics(track.id)
-      LyricParser.buildLyrics(
-        lrc = raw.lrc,
-        translation = raw.translation,
-        yrc = raw.yrc,
-        roman = raw.roman,
-      )
+      if (multiSource != null) {
+        multiSource.getBuiltLyrics(track)
+      } else {
+        val raw = api.getLyrics(track.id)
+        LyricParser.enrichJapaneseRomaji(
+          LyricParser.buildLyrics(
+            lrc = raw.lrc,
+            translation = raw.translation,
+            yrc = raw.yrc,
+            roman = raw.roman,
+          ),
+        )
+      }
     }.getOrDefault(emptyList())
     currentCoroutineContext().ensureActive()
     if (_state.value.currentTrack == track) {

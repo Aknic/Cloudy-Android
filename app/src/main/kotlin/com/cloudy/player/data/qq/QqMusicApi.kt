@@ -1199,28 +1199,128 @@ class QqMusicApi(private val accountStore: MultiAccountStore, context: android.c
     })
   }
 
-  suspend fun getLyrics(sourceId: String): LyricTexts = withContext(Dispatchers.IO) {
+  suspend fun getLyrics(sourceId: String, songId: Long = 0L): LyricTexts = withContext(Dispatchers.IO) {
     val (songmid, _) = parseTrackId(sourceId)
     if (songmid.isBlank()) return@withContext LyricTexts()
-    val qs = encodeQuery(
-      mapOf(
-        "songmid" to songmid,
-        "g_tk" to "5381",
-        "format" to "json",
-        "inCharset" to "utf8",
-        "outCharset" to "utf-8",
-        "nobase64" to "0",
+
+    var lrc = ""
+    var trans = ""
+    var roma = ""
+
+    // Tier 1: PlayLyricInfo RPC returns lyric + trans + roma (Japanese/Korean romaji)
+    runCatching {
+      val data = postMusicu(
+        payload = mapOf(
+          "req_0" to buildJsonObject {
+            put("module", "music.musichallSong.PlayLyricInfo")
+            put("method", "GetPlayLyricInfo")
+            put(
+              "param",
+              buildJsonObject {
+                put("songMID", songmid)
+                if (songId > 0L) put("songID", songId)
+                put("trans", 1)
+                put("roma", 1)
+                put("qrc", 0)
+                put("crypt", 0)
+                put("lrc_t", 0)
+                put("trans_t", 0)
+                put("roma_t", 0)
+              },
+            )
+          },
+        ),
+        extraComm = mapOf("ct" to JsonPrimitive(24), "cv" to JsonPrimitive(4747474)),
+      )
+      val node = (data["req_0"] as? JsonObject)?.get("data") as? JsonObject
+      if (node != null) {
+        lrc = normalizeQqLyricText(decodeBase64Utf8(node.str("lyric")))
+        trans = normalizeQqLyricText(decodeBase64Utf8(node.str("trans")))
+        roma = normalizeQqLyricText(decodeBase64Utf8(node.str("roma")))
+      }
+    }
+
+    // Tier 2: Legacy fcg_query_lyric_new fallback for missing lyric or trans
+    if (lrc.isBlank() || trans.isBlank()) {
+      runCatching {
+        val qs = encodeQuery(
+          mapOf(
+            "songmid" to songmid,
+            "g_tk" to "5381",
+            "format" to "json",
+            "inCharset" to "utf8",
+            "outCharset" to "utf-8",
+            "nobase64" to "0",
+          ),
+        )
+        val reqBuilder = Request.Builder().url("$LYRIC_URL?$qs")
+        buildRequestHeaders().forEach { (k, v) -> reqBuilder.header(k, v) }
+        client.newCall(reqBuilder.build()).execute().use { res ->
+          if (!res.isSuccessful) return@use
+          val obj = json.parseToJsonElement(res.body?.string().orEmpty()).jsonObject
+          if (lrc.isBlank()) lrc = normalizeQqLyricText(decodeBase64Utf8(obj.str("lyric")))
+          if (trans.isBlank()) trans = normalizeQqLyricText(decodeBase64Utf8(obj.str("trans")))
+        }
+      }
+    }
+
+    LyricTexts(lrc = lrc, translation = trans, roman = roma)
+  }
+
+  /**
+   * Fetches QQ Music cloud recent plays when logged in. Returns an empty list if QQ's
+   * account history API is unavailable for the session (callers merge with local history).
+   */
+  suspend fun getRecentPlays(limit: Int = 50): List<Track> = withContext(Dispatchers.IO) {
+    val account = accountStore.qqAccount.value ?: return@withContext emptyList()
+    val uin = cleanNumericQQ(
+      MultiAccountStore.parseCookieField(account.cookie, "uin")
+        .ifBlank { MultiAccountStore.parseCookieField(account.cookie, "wxuin") }
+        .ifBlank { account.accountId },
+    )
+    if (uin.isBlank()) return@withContext emptyList()
+
+    val attempts = listOf(
+      Triple(
+        "music.musicasset.SongListRead",
+        "GetRecentPlaySong",
+        buildJsonObject { put("uin", uin); put("start", 0); put("num", limit.coerceIn(10, 100)) },
+      ),
+      Triple(
+        "music.recentPlay.RecentPlayServer",
+        "GetRecentPlay",
+        buildJsonObject { put("uin", uin); put("start", 0); put("size", limit.coerceIn(10, 100)); put("type", 0) },
       ),
     )
-    val reqBuilder = Request.Builder().url("$LYRIC_URL?$qs")
-    buildRequestHeaders().forEach { (k, v) -> reqBuilder.header(k, v) }
-    client.newCall(reqBuilder.build()).execute().use { res ->
-      if (!res.isSuccessful) return@withContext LyricTexts()
-      val obj = json.parseToJsonElement(res.body?.string().orEmpty()).jsonObject
-      val lrc = decodeBase64Utf8(obj.str("lyric"))
-      val trans = decodeBase64Utf8(obj.str("trans"))
-      LyricTexts(lrc = lrc, translation = trans)
+    for ((module, method, param) in attempts) {
+      val found = runCatching {
+        val res = postMusicu(
+          payload = mapOf(
+            "req_0" to buildJsonObject {
+              put("module", module)
+              put("method", method)
+              put("param", param)
+            },
+          ),
+          cookie = account.cookie,
+          extraComm = mapOf("ct" to JsonPrimitive(24), "cv" to JsonPrimitive(4747474)),
+        )
+        val data = (res["req_0"] as? JsonObject)?.get("data") as? JsonObject ?: return@runCatching emptyList()
+        val rawItems = listOf("songlist", "songInfoList", "song_list", "list", "tracks")
+          .firstNotNullOfOrNull { key -> (data[key] as? JsonArray)?.takeIf { it.isNotEmpty() } }
+          ?: return@runCatching emptyList()
+        rawItems.mapNotNull { el ->
+          val obj = el as? JsonObject ?: return@mapNotNull null
+          val inner = (obj["songInfo"] as? JsonObject)
+            ?: (obj["song"] as? JsonObject)
+            ?: (obj["data"] as? JsonObject)
+            ?: obj
+          mapTrack(inner)
+        }.distinctBy { it.trackKey }
+      }.getOrDefault(emptyList())
+      if (found.isNotEmpty()) return@withContext found.take(limit)
     }
+    emptyList()
   }
 
   private fun decodeBase64Utf8(raw: String): String {
@@ -1867,6 +1967,35 @@ class QqMusicApi(private val accountStore: MultiAccountStore, context: android.c
     (this[key] as? JsonPrimitive)?.takeIf { it.isString || it.content != "null" }?.content?.trim().orEmpty()
 
   companion object {
+    internal fun normalizeQqLyricText(raw: String): String {
+      if (raw.isBlank()) return ""
+      val extracted = Regex("""LyricContent="([^"]*)"""").find(raw)?.groupValues?.get(1) ?: raw
+      val unescaped = extracted
+        .replace("&#10;", "\n")
+        .replace("&#13;", "")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+      val qrcLine = Regex("""^\[(\d+),(\d+)](.*)$""")
+      val qrcWordTiming = Regex("""\(\d+,\d+(?:,\d+)?\)""")
+      return unescaped.lineSequence().map { line ->
+        val m = qrcLine.matchEntire(line.trim())
+        if (m != null) {
+          val startMs = m.groupValues[1].toLongOrNull() ?: 0L
+          val min = startMs / 60_000L
+          val sec = (startMs % 60_000L) / 1000L
+          val cs = (startMs % 1000L) / 10L
+          val cleaned = m.groupValues[3].replace(qrcWordTiming, "").trim()
+          "[%02d:%02d.%02d]%s".format(java.util.Locale.ROOT, min, sec, cs, cleaned)
+        } else {
+          line
+        }
+      }.joinToString("\n")
+    }
+
     internal fun likeRecords(page: JsonObject): List<Long> = buildList {
       for (field in listOf("songlist", "filtered_song", "invalid_song")) {
         for (item in (page[field] as? JsonArray).orEmpty()) {

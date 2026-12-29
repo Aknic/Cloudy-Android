@@ -61,9 +61,26 @@ import com.cloudy.player.data.netease.Track
 import com.cloudy.player.data.netease.UserProfile
 import com.cloudy.player.ui.components.TrackRow
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import com.cloudy.player.data.netease.MotionLevel
+import com.cloudy.player.ui.mochi.HorizontalScrollTouchSlop
+import com.cloudy.player.ui.mochi.RestoreTouchSlop
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.rememberCloudyHorizontalOverscrollEffect
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
 import kotlinx.coroutines.isActive
+import androidx.compose.foundation.lazy.rememberLazyListState
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiRefreshIndicator
+import ui.feice.mochi.basic.mochiRefreshHold
+import ui.feice.mochi.basic.rememberMochiRefreshState
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.effect.mask.mochiScrollFadeMask
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
 
 class HomeFeed {
   var loading by mutableStateOf(true)
@@ -113,7 +130,8 @@ fun HomeScreen(
     else -> 1
   }
   with(feed) {
-    val app = com.cloudy.player.ui.catalog.LocalCatalog.current.app
+    val catalog = com.cloudy.player.ui.catalog.LocalCatalog.current
+    val app = catalog.app
     val config by app.multiAccountStore.config.collectAsState()
     val netEnabled = config.isEnabled(com.cloudy.player.data.netease.MusicPlatform.NETEASE)
     val visibleDeck = prefs.visibleDeckPages().filter(config::includes)
@@ -125,11 +143,11 @@ fun HomeScreen(
       }
     }
 
-    fun refreshHome() {
+    suspend fun refreshHomeData() {
       if (!netEnabled) { loading = false; return }
-      scope.launch {
-        loading = true
-        errorText = null
+      loading = true
+      errorText = null
+      coroutineScope {
         val persJob = async { runCatching { api.getPersonalizedPlaylists(16) }.getOrDefault(emptyList()) }
         val hqJob = async { runCatching { api.getHighQualityPlaylists(12) }.getOrDefault(emptyList()) }
         val topJob = async { runCatching { api.getToplists() }.getOrDefault(emptyList()) }
@@ -160,8 +178,12 @@ fun HomeScreen(
           errorText = "暂时无法连接网易云音乐服务，请检查网络后重试"
         }
         if (isActive) refreshedOn = java.time.LocalDate.now()
-        loading = false
       }
+      loading = false
+    }
+
+    fun refreshHome() {
+      scope.launch { refreshHomeData() }
     }
 
     LaunchedEffect(feed, profile?.userId) {
@@ -188,15 +210,31 @@ fun HomeScreen(
         launch { runCatching { app.qqMusicApi.charts() }.onSuccess { qqCharts = it } }
     }
     val bottomInset = LocalBottomContentPadding.current
+    val homeListState = rememberLazyListState()
+    val fullMotion = !prefs.powerSaver && prefs.motionLevel == MotionLevel.FULL
+    val overscroll = rememberCloudyOverscrollEffect()
+    val refreshState = rememberMochiRefreshState(overscroll = overscroll, listState = homeListState) {
+      refresh++
+      radars.clear()
+      refreshHomeData()
+    }
 
-    LazyColumn(
-      modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(
-        top = 4.dp,
-        bottom = bottomInset + 20.dp,
-      ),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+      LazyColumn(
+        state = homeListState,
+        overscrollEffect = overscroll,
+        flingBehavior = MochiScrollDefaults.flingBehavior(),
+        modifier = Modifier
+          .fillMaxSize()
+          .mochiRefreshHold(refreshState)
+          .cloudyShortListBounce(overscroll, homeListState::canScrollAny)
+          .mochiListBehavior(homeListState, velocityBlur = fullMotion),
+        contentPadding = PaddingValues(
+          top = 4.dp,
+          bottom = bottomInset + 20.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
       item {
         Row(
           modifier = Modifier
@@ -217,32 +255,13 @@ fun HomeScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          // Blend directly into the page backdrop like the bottom navigation bar,
-          // scaled proportionally to the Cloudy header typography.
-          val customizeRef = remember { BoundsRef() }
           val settingsRef = remember { BoundsRef() }
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            HeaderActionIcon(
-              icon = Icons.Rounded.Tune,
-              contentDescription = "自定义首页",
-              onPositioned = { customizeRef.rect = it },
-              onClick = { onOpenHomeCustomize(customizeRef.rect) },
-            )
-            HeaderActionIcon(
-              icon = Icons.Rounded.Refresh,
-              contentDescription = "刷新",
-              onClick = { refresh++; radars.clear(); refreshHome() },
-            )
-            HeaderActionIcon(
-              icon = Icons.Rounded.Settings,
-              contentDescription = "设置",
-              onPositioned = { settingsRef.rect = it },
-              onClick = { onOpenSettings(settingsRef.rect) },
-            )
-          }
+          HeaderActionIcon(
+            icon = Icons.Rounded.Settings,
+            contentDescription = "设置",
+            onPositioned = { settingsRef.rect = it },
+            onClick = { onOpenSettings(settingsRef.rect) },
+          )
         }
       }
 
@@ -270,7 +289,7 @@ fun HomeScreen(
                     feed.fmMode = mode
                     fmTracks = next
                     onPlayDeck(deckList(DeckPageId.FM, next), 0)
-                  } else android.widget.Toast.makeText(app,"暂时无法调频，请稍后重试",android.widget.Toast.LENGTH_SHORT).show()
+                  } else catalog.toast("暂时无法调频，请稍后重试")
                 }
               },
               onOpenHomeCustomize = onOpenHomeCustomize,
@@ -300,7 +319,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Text(errorText.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilledTonalButton(onClick = { refreshHome() }) {
+            MochiButton(onClick = { refreshHome() }, style = MochiButtonStyle.Tonal) {
               Text("重新加载")
             }
           }
@@ -318,9 +337,27 @@ fun HomeScreen(
             item(key = section.name) {
               Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(section.label)
-                if (entries.isEmpty()) FilledTonalButton({ refresh++ }, Modifier.padding(horizontal = 16.dp)) { Text("重新获取") }
-                else LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                  items(entries, key = { it.id }) { list -> PlaylistCard(playlist = list, onClick = { onOpenPlaylist(list) }) }
+                if (entries.isEmpty()) MochiButton({ refresh++ }, Modifier.padding(horizontal = 16.dp), style = MochiButtonStyle.Tonal) { Text("重新获取") }
+                else {
+                  val rowState = rememberLazyListState()
+                  val rowOverscroll = rememberCloudyHorizontalOverscrollEffect()
+                  HorizontalScrollTouchSlop(multiplier = 1.9f) {
+                    LazyRow(
+                      state = rowState,
+                      overscrollEffect = rowOverscroll,
+                      flingBehavior = MochiScrollDefaults.flingBehavior(),
+                      contentPadding = PaddingValues(horizontal = 16.dp),
+                      horizontalArrangement = Arrangement.spacedBy(12.dp),
+                      modifier = Modifier
+                        .mochiScrollFadeMask(rowState, extent = 16.dp, vertical = false),
+                    ) {
+                      items(entries, key = { it.id }) { list ->
+                        RestoreTouchSlop {
+                          PlaylistCard(playlist = list, onClick = { onOpenPlaylist(list) })
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -381,15 +418,26 @@ fun HomeScreen(
               item(key = "sec_playlists") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                   SectionHeader("推荐歌单")
-                  LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  ) {
-                    items(personalized, key = { "pers_${it.id}" }) { pl ->
-                      PlaylistCard(
-                        playlist = pl,
-                        onClick = { onOpenPlaylist(pl) },
-                      )
+                  val persRowState = rememberLazyListState()
+                  val persOverscroll = rememberCloudyHorizontalOverscrollEffect()
+                  HorizontalScrollTouchSlop(multiplier = 1.9f) {
+                    LazyRow(
+                      state = persRowState,
+                      overscrollEffect = persOverscroll,
+                      flingBehavior = MochiScrollDefaults.flingBehavior(),
+                      contentPadding = PaddingValues(horizontal = 16.dp),
+                      horizontalArrangement = Arrangement.spacedBy(12.dp),
+                      modifier = Modifier
+                        .mochiScrollFadeMask(persRowState, extent = 16.dp, vertical = false),
+                    ) {
+                      items(personalized, key = { "pers_${it.id}" }) { pl ->
+                        RestoreTouchSlop {
+                          PlaylistCard(
+                            playlist = pl,
+                            onClick = { onOpenPlaylist(pl) },
+                          )
+                        }
+                      }
                     }
                   }
                 }
@@ -402,15 +450,26 @@ fun HomeScreen(
               item(key = "sec_hq") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                   SectionHeader("精品歌单")
-                  LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  ) {
-                    items(highQuality, key = { "hq_${it.id}" }) { pl ->
-                      PlaylistCard(
-                        playlist = pl,
-                        onClick = { onOpenPlaylist(pl) },
-                      )
+                  val hqRowState = rememberLazyListState()
+                  val hqOverscroll = rememberCloudyHorizontalOverscrollEffect()
+                  HorizontalScrollTouchSlop(multiplier = 1.9f) {
+                    LazyRow(
+                      state = hqRowState,
+                      overscrollEffect = hqOverscroll,
+                      flingBehavior = MochiScrollDefaults.flingBehavior(),
+                      contentPadding = PaddingValues(horizontal = 16.dp),
+                      horizontalArrangement = Arrangement.spacedBy(12.dp),
+                      modifier = Modifier
+                        .mochiScrollFadeMask(hqRowState, extent = 16.dp, vertical = false),
+                    ) {
+                      items(highQuality, key = { "hq_${it.id}" }) { pl ->
+                        RestoreTouchSlop {
+                          PlaylistCard(
+                            playlist = pl,
+                            onClick = { onOpenPlaylist(pl) },
+                          )
+                        }
+                      }
                     }
                   }
                 }
@@ -433,6 +492,11 @@ fun HomeScreen(
           }
         }
       }
+      }
+      MochiRefreshIndicator(
+        state = refreshState,
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+      )
     }
   }
 }
@@ -455,6 +519,7 @@ internal fun HeaderActionIcon(
         },
       )
       .clip(CircleShape)
+      .mochiPressDeform()
       .clickable(role = Role.Button, onClick = onClick),
     contentAlignment = Alignment.Center,
   ) {
@@ -485,6 +550,7 @@ private fun PlaylistCard(
   Column(
     modifier = Modifier
       .width((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 5).coerceIn(136, 182).dp)
+      .mochiPressDeform()
       .clickable(onClick = onClick),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
@@ -516,6 +582,7 @@ private fun ToplistRow(
   Row(
     modifier = Modifier
       .fillMaxWidth()
+      .mochiPressDeform()
       .clickable(onClick = onClick)
       .padding(horizontal = 16.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,

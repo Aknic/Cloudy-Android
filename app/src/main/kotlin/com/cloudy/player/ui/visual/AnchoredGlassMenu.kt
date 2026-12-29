@@ -1,6 +1,8 @@
 package com.cloudy.player.ui.visual
 
 import androidx.compose.animation.core.Animatable
+import ui.feice.mochi.anim.MochiMotionTokens
+import ui.feice.mochi.anim.MochiSprings
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -70,13 +72,17 @@ internal fun AnchoredGlassMenu(
     val plainMenu = style.kind(GlassPlace.MENU) == GlassKind.PLAIN
     SideEffect { window?.setDimAmount(if (plainMenu) 0.26f else 0f) }
     LaunchedEffect(closing, motion) {
-      val duration = when (motion) {
-        MotionLevel.OFF -> 0
-        MotionLevel.LITE -> if (closing) 110 else 150
-        MotionLevel.FULL -> if (closing) 205 else 285
+      when (motion) {
+        MotionLevel.OFF -> progress.snapTo(if (closing) 0f else 1f)
+        MotionLevel.LITE -> progress.animateTo(
+          if (closing) 0f else 1f,
+          MochiSprings.smooth(motionMillis(if (closing) 110 else 150, style.prefs.motionSpeed)),
+        )
+        MotionLevel.FULL -> progress.animateTo(
+          if (closing) 0f else 1f,
+          (if (closing) MochiMotionTokens.QuickSettle else MochiMotionTokens.Pop).atSpeed(style.prefs.motionSpeed),
+        )
       }
-      progress.animateTo(if (closing) 0f else 1f, tween(motionMillis(duration, style.prefs.motionSpeed),
-        easing = if (closing) RetreatEase else CloudyEase))
       if (closing) dismiss()
     }
     // A separate outside target consumes the dismiss tap without passing it to the player.
@@ -98,7 +104,7 @@ internal fun AnchoredGlassMenu(
           }
           .width(minOf(width, maxWidth * widthFraction)).heightIn(max = maxHeight * .94f)
           .graphicsLayer {
-            val k = progress.value
+            val k = progress.value.coerceIn(0f, 1f)
             alpha = if (area.isEmpty) 0f else if (motion == MotionLevel.FULL) smoothstep(0f, .38f, k) else k
             if (!size.isEmpty()) {
               val x = menuOffset(point.x, available.maxWidth, size.width.roundToInt(), inset.roundToPx())

@@ -23,7 +23,14 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cloudy.player.data.netease.*
 import com.cloudy.player.ui.visual.AnchoredGlassMenu
-import com.cloudy.player.ui.visual.CompactTabs
+import com.cloudy.player.ui.visual.SingleChoiceChips
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -77,11 +84,11 @@ private fun ColumnScope.SongThread(track: Track, catalog: CatalogState, close: (
     Text("评论", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
     Text(total?.toString().orEmpty(), Modifier.weight(1f).padding(start = 4.dp), color = muted,
       style = MaterialTheme.typography.labelMedium, maxLines = 1)
-    CompactTabs(listOf("精彩","最新"), latest, Modifier.width(110.dp)) {
+    SingleChoiceChips(listOf("精彩", "最新"), latest, spacing = 6.dp) {
       latest = it
       scope.launch { list.scrollToItem(0) }
     }
-    IconButton(close, Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, "关闭评论", Modifier.size(18.dp)) }
+    MochiIconButton(close, size = 36.dp, style = MochiButtonStyle.Text) { Icon(Icons.Rounded.Close, "关闭评论", Modifier.size(18.dp)) }
   }
   Text("${track.name} · ${track.artistNames()}", Modifier.padding(horizontal = 14.dp),
     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = muted)
@@ -95,8 +102,8 @@ private fun ColumnScope.SongThread(track: Track, catalog: CatalogState, close: (
           style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         field()
       })
-    TextButton(enabled = draft.isNotBlank() && !sending && !loading && catalog.uid != null, onClick = {
-      val uid = catalog.uid ?: return@TextButton
+    MochiButton(enabled = draft.isNotBlank() && !sending && !loading && catalog.uid != null, onClick = {
+      val uid = catalog.uid ?: return@MochiButton
       sending = true
       scope.launch {
         runCatching { catalog.api.postSongComment(track.id, draft, uid) }.onSuccess { comment ->
@@ -110,11 +117,20 @@ private fun ColumnScope.SongThread(track: Track, catalog: CatalogState, close: (
         }.onFailure { catalog.toast("未确认发送，请刷新后再试") }
         sending = false
       }
-    }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (sending) "发送中" else "发送") }
+    }, style = MochiButtonStyle.Text, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (sending) "发送中" else "发送") }
   }
   val rows = if (latest == 1) recent else hot
-  LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list,
-    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(17.dp)) {
+  val commentOverscroll = rememberCloudyOverscrollEffect()
+  LazyColumn(
+    Modifier
+      .fillMaxWidth()
+      .weight(1f)
+      .cloudyShortListBounce(commentOverscroll, list::canScrollAny),
+    state = list,
+    overscrollEffect = commentOverscroll,
+    flingBehavior = MochiScrollDefaults.flingBehavior(),
+    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(17.dp),
+  ) {
     items(rows, key = { it.commentId }) { raw ->
       val id = raw.commentId
       val entry = updates[id] ?: raw
@@ -154,7 +170,7 @@ private fun ColumnScope.SongThread(track: Track, catalog: CatalogState, close: (
       Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         when {
           loading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-          error || (latest == 1 && more) -> TextButton({ revision++ }, enabled = !sending) {
+          error || (latest == 1 && more) -> MochiButton({ revision++ }, enabled = !sending, style = MochiButtonStyle.Text) {
             Text(if (error) "加载失败，点击重试" else "加载更多")
           }
           rows.isEmpty() -> Text(if (latest == 1) "暂无评论" else "暂无精彩评论", color = muted)

@@ -18,6 +18,7 @@ import java.io.File
 @Serializable
 data class AppPreferences(
   val scrobbleUserId: Long? = null,
+  val qqScrobbleEnabled: Boolean = true,
   // Discovery / Home & Navigation (mirroring Cloudy's 首页与侧栏)
   val showCalendarDeck: Boolean = true,
   val deckOrder: List<DeckPageId> = DeckPageId.entries,
@@ -42,6 +43,7 @@ data class AppPreferences(
   val customBgBlur: Float = 0f,
 
   // Material (材质)
+  val mochiGlass: Boolean = true,
   val mainCoverTint: Boolean = true,
   val barFloating: Boolean = true,
   val barGlassKind: GlassKind = GlassKind.LIQUID,
@@ -83,6 +85,8 @@ data class AppPreferences(
   val customLyricFontLabel: String = "",
   val uiFontScale: Float = 1.0f,
   val lyricFontScale: Float = 1.0f,
+  val lyricTranslationScale: Float = 1.0f,
+  val lyricRomanScale: Float = 1.0f,
   val lyricAlign: LyricAlign = LyricAlign.START,
   val showTranslation: Boolean = true,
   val showRoman: Boolean = false,
@@ -91,6 +95,7 @@ data class AppPreferences(
   val downloadQuality: AudioQuality? = null,
   val downloadTree: String = "",
   val songCacheMb: Int = 1024,
+  val coverCacheMb: Int = 256,
   val hiddenAlbumSongs: Set<Long> = emptySet(),
   val audioQuality: AudioQuality = AudioQuality.EXHIGH,
 ) {

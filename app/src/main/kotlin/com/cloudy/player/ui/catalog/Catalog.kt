@@ -16,7 +16,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.widget.Toast
+import ui.feice.mochi.effect.symbol.*
 import coil.compose.AsyncImage
 import com.cloudy.player.data.multi.LibraryDiskCache
 import com.cloudy.player.data.netease.*
@@ -41,6 +41,7 @@ internal class CatalogState(
   val uid: Long?,
   val pages: MutableList<CatalogPage>,
   val mutationScope: kotlinx.coroutines.CoroutineScope,
+  private val notify: (String) -> Unit,
   private val leavePlayer: () -> Boolean,
 ) {
   val api = app.neteaseApi
@@ -172,7 +173,7 @@ internal class CatalogState(
     if (valid.size > 1) choices = valid.map { SearchEntry(SearchKind.ARTIST,it.id,it.name) }
     else valid.firstOrNull()?.let { open(SearchEntry(SearchKind.ARTIST,it.id,it.name)) } ?: toast("暂无歌手资料")
   }
-  fun toast(message: String) = Toast.makeText(app,message,Toast.LENGTH_SHORT).show()
+  fun toast(message: String) = notify(message)
 }
 
 internal val LocalCatalog = staticCompositionLocalOf<CatalogState> { error("Missing catalog") }
@@ -251,8 +252,10 @@ internal fun Favorite(
       count?.let { countLabel((it + change).coerceAtLeast(0)) } ?: "收藏",
       modifier = modifier, description = if (saved) "取消收藏专辑" else "收藏专辑", compact = compact, enabled = !busy, heart = saved, onClick = action)
   } else IconButton(action, modifier = modifier, enabled = !busy) {
-    Icon(if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-      if (saved) "取消喜欢" else "喜欢", tint = if (saved) HeartRed else tint)
+    MochiSymbol(if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+      if (saved) "取消喜欢" else "喜欢",
+      modifier = Modifier.mochiSymbolEffect(MochiSymbolEffect.Bounce(), trigger = saved),
+      tint = if (saved) HeartRed else tint)
   }
 }
 

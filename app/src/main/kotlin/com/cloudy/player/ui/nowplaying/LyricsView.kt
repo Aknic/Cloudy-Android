@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -65,6 +68,11 @@ import com.cloudy.player.lyrics.LyricParser
 import com.cloudy.player.ui.theme.resolveFontFamily
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.effect.mask.mochiScrollFadeMask
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.effect.scroll.mochiScrollIndicator
+import ui.feice.mochi.shape.MochiRoundedRectangle
 
 @Composable
 fun LyricsView(
@@ -129,9 +137,16 @@ fun LyricsView(
           }
         }
         else -> {
+          val lyricOverscroll = rememberCloudyOverscrollEffect()
           LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            overscrollEffect = lyricOverscroll,
+            flingBehavior = MochiScrollDefaults.flingBehavior(),
+            modifier = Modifier
+              .fillMaxSize()
+              .cloudyShortListBounce(lyricOverscroll, listState::canScrollAny)
+              .mochiScrollFadeMask(listState, extent = 28.dp, vertical = true)
+              .mochiScrollIndicator(listState),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = maxHeight * 0.36f, bottom = maxHeight * 0.64f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
@@ -206,8 +221,9 @@ private fun LyricLineItem(
   )
 
   val scale = prefs.lyricFontScale.coerceIn(0.75f, 1.50f)
-  val activeSize = (21f * scale).sp
-  val activeLineHeight = (29f * scale).sp
+  val sizes = resolveLyricFontSizes(prefs)
+  val activeSize = sizes.mainSp.sp
+  val activeLineHeight = sizes.mainLineHeightSp.sp
   val textAlign = if (prefs.lyricAlign == LyricAlign.CENTER) TextAlign.Center else TextAlign.Start
   val colAlign = if (prefs.lyricAlign == LyricAlign.CENTER) Alignment.CenterHorizontally else Alignment.Start
 
@@ -265,7 +281,8 @@ private fun LyricLineItem(
     if (prefs.showRoman && line.roman.isNotBlank()) {
       Text(
         text = line.roman,
-        fontSize = (13f * scale).sp,
+        fontSize = sizes.romanSp.sp,
+        lineHeight = sizes.romanLineHeightSp.sp,
         fontFamily = fontFamily,
         textAlign = textAlign,
         color = Color.White.copy(alpha = if (isActive) 0.78f else 0.36f),
@@ -309,7 +326,8 @@ private fun LyricLineItem(
       Spacer(Modifier.height(1.dp))
       Text(
         text = line.translation,
-        fontSize = ((if (isActive) 15f else 14f) * scale).sp,
+        fontSize = (if (isActive) sizes.translationActiveSp else sizes.translationInactiveSp).sp,
+        lineHeight = sizes.translationLineHeightSp.sp,
         fontFamily = fontFamily,
         textAlign = textAlign,
         color = Color.White.copy(alpha = if (isActive) 0.84f else 0.38f),
@@ -317,6 +335,35 @@ private fun LyricLineItem(
       )
     }
   }
+}
+
+internal data class LyricFontSizes(
+  val mainSp: Float,
+  val mainLineHeightSp: Float,
+  val translationActiveSp: Float,
+  val translationInactiveSp: Float,
+  val translationLineHeightSp: Float,
+  val romanSp: Float,
+  val romanLineHeightSp: Float,
+)
+
+internal fun resolveLyricFontSizes(prefs: AppPreferences): LyricFontSizes {
+  val mainScale = prefs.lyricFontScale.coerceIn(0.75f, 1.50f)
+  val transScale = prefs.lyricTranslationScale.coerceIn(0.70f, 1.60f)
+  val romanScale = prefs.lyricRomanScale.coerceIn(0.70f, 1.60f)
+  val main = 21f * mainScale
+  val transActive = (15f * mainScale * transScale).coerceIn(10f, 36f)
+  val transInactive = (14f * mainScale * transScale).coerceIn(9.5f, 34f)
+  val roman = (13f * mainScale * romanScale).coerceIn(9f, 32f)
+  return LyricFontSizes(
+    mainSp = main,
+    mainLineHeightSp = 29f * mainScale,
+    translationActiveSp = transActive,
+    translationInactiveSp = transInactive,
+    translationLineHeightSp = transActive * 1.38f,
+    romanSp = roman,
+    romanLineHeightSp = roman * 1.38f,
+  )
 }
 
 internal fun sungOffset(line: LyricLine, time: Long): Float {
@@ -334,9 +381,9 @@ internal fun sungOffset(line: LyricLine, time: Long): Float {
 @Composable
 private fun LyricToggleChip(label: String, active: Boolean, onClick: () -> Unit) {
   Surface(
-    shape = RoundedCornerShape(10.dp),
+    shape = MochiRoundedRectangle(10.dp),
     color = if (active) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f),
-    modifier = Modifier.clickable(onClick = onClick),
+    modifier = Modifier.mochiPressDeform().clickable(onClick = onClick),
   ) {
     Text(
       text = label,

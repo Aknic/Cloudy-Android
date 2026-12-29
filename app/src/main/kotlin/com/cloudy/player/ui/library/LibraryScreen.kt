@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -95,6 +96,24 @@ import com.cloudy.player.ui.components.TrackRow
 import com.cloudy.player.ui.visual.CloudyGrowDialog
 import com.cloudy.player.ui.visual.GlassPlace
 import com.cloudy.player.ui.visual.LocalWindowScene
+import com.cloudy.player.ui.visual.SingleChoiceChips
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.collections.immutable.toImmutableList
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.basic.MochiRefreshIndicator
+import ui.feice.mochi.basic.MochiTabBarDefaults
+import ui.feice.mochi.basic.MochiTabRow
+import ui.feice.mochi.basic.mochiRefreshHold
+import ui.feice.mochi.basic.rememberMochiRefreshState
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import kotlinx.coroutines.launch
 
 @Composable
@@ -269,12 +288,20 @@ fun LibraryScreen(
           }
           loading = false
         } else {
-          recentTracks = emptyList()
-          activeSubList = "playlists"
           loading = false
         }
       }
     }
+  }
+
+  suspend fun loadRecentPlays(): List<Track> {
+    val localRecent = catalog.app.playerController.recentPlayedTracks(80)
+    return multiSource.getRecentPlays(
+      neteaseSignedIn = profile != null,
+      qqSignedIn = qqAccount != null,
+      biliSignedIn = biliAccount != null,
+      localRecent = localRecent,
+    )
   }
   val quickEntries = prefs.visibleLibraryEntries().filterNot { it.isGroup }
   val ordered = remember(collection, sort, recent) {
@@ -296,9 +323,72 @@ fun LibraryScreen(
   val count = if (grid) gridColumns else 1
   val chunked = remember(ordered, count) { ordered.chunked(count) }
   val bottomInset = LocalBottomContentPadding.current
+  val libListState = rememberLazyListState()
+  val fullMotion = !prefs.powerSaver && prefs.motionLevel == MotionLevel.FULL
+  val overscroll = rememberCloudyOverscrollEffect()
+  val refreshState = rememberMochiRefreshState(overscroll = overscroll, listState = libListState) {
+    when (activeSubList) {
+      "recent" -> {
+        recentTracks = loadRecentPlays()
+      }
+      "local" -> {
+        if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
+          localTracks = localRepo.scanLocalTracks()
+        }
+      }
+      else -> {
+        when (platform) {
+          MusicPlatform.QQ -> {
+            qqCollections.remove(category)
+            if (qqAccount != null && category != "聚合歌单") {
+              runCatching { multiSource.getQqCollection(kind, category == "收藏的歌单") }
+                .onSuccess { fresh ->
+                  qqCollections[category] = fresh
+                  withContext(Dispatchers.IO) {
+                    catalog.app.libraryDiskCache.write(
+                      LibraryDiskCache.qqKey(qqAccount.accountId, kind, category == "收藏的歌单"),
+                      fresh,
+                    )
+                  }
+                }
+            }
+          }
+          MusicPlatform.BILIBILI -> {
+            biliCollections.remove(category)
+            if (biliAccount != null && category != "聚合歌单") {
+              runCatching { multiSource.getBilibiliFolders(category == biliTabs.last()) }
+                .onSuccess { fresh ->
+                  biliCollections[category] = fresh
+                  withContext(Dispatchers.IO) {
+                    catalog.app.libraryDiskCache.writePlaylists(
+                      LibraryDiskCache.bilibiliKey(biliAccount.accountId, category == biliTabs.last()),
+                      fresh,
+                    )
+                  }
+                }
+            }
+          }
+          else -> {
+            if (profile != null && category != "聚合歌单") {
+              runCatching { catalog.refresh(kind, force = true) }
+            }
+          }
+        }
+        reload++
+      }
+    }
+  }
 
+  Box(Modifier.fillMaxSize()) {
   LazyColumn(
-    modifier = Modifier.fillMaxSize(),
+    state = libListState,
+    overscrollEffect = overscroll,
+    flingBehavior = MochiScrollDefaults.flingBehavior(),
+    modifier = Modifier
+      .fillMaxSize()
+      .mochiRefreshHold(refreshState)
+      .cloudyShortListBounce(overscroll, libListState::canScrollAny)
+      .mochiListBehavior(libListState, velocityBlur = fullMotion),
     contentPadding = PaddingValues(
       top = 4.dp,
       bottom = bottomInset + 20.dp,
@@ -318,25 +408,13 @@ fun LibraryScreen(
           fontWeight = FontWeight.Bold,
           modifier = Modifier.weight(1f),
         )
-        val customizeRef = remember { BoundsRef() }
         val settingsRef = remember { BoundsRef() }
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(2.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          HeaderActionIcon(
-            icon = Icons.Rounded.Tune,
-            contentDescription = "自定义入口",
-            onPositioned = { customizeRef.rect = it },
-            onClick = { onOpenLibraryCustomize(customizeRef.rect) },
-          )
-          HeaderActionIcon(
-            icon = Icons.Rounded.Settings,
-            contentDescription = "设置",
-            onPositioned = { settingsRef.rect = it },
-            onClick = { onOpenSettings(settingsRef.rect) },
-          )
-        }
+        HeaderActionIcon(
+          icon = Icons.Rounded.Settings,
+          contentDescription = "设置",
+          onPositioned = { settingsRef.rect = it },
+          onClick = { onOpenSettings(settingsRef.rect) },
+        )
       }
     }
 
@@ -408,38 +486,58 @@ fun LibraryScreen(
                 overflow = TextOverflow.Ellipsis,
               )
             }
-            TextButton(
+            MochiButton(
               onClick = { onOpenAccountManager(accountCardRef.rect) },
+              style = MochiButtonStyle.Text,
               contentPadding = PaddingValues(horizontal = 10.dp),
             ) {
               Text("管理")
             }
           }
 
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            if (config.isEnabled(MusicPlatform.NETEASE)) PlatformStatusChip(
-              platform = MusicPlatform.NETEASE,
-              nickname = profile?.nickname,
-              modifier = Modifier.weight(1f),
-              selected = platform == MusicPlatform.NETEASE && category != "聚合歌单" && activeSubList == "playlists",
-              onClick = { selectPlatform(MusicPlatform.NETEASE, profile != null) },
+          val enabledPlatforms = remember(config.enabledPlatforms) {
+            listOf(MusicPlatform.NETEASE, MusicPlatform.QQ, MusicPlatform.BILIBILI).filter(config::isEnabled)
+          }
+          if (enabledPlatforms.isNotEmpty()) {
+            val platformTabs = remember(enabledPlatforms, profile != null, qqAccount != null, biliAccount != null) {
+              enabledPlatforms.map { target ->
+                val signed = when (target) {
+                  MusicPlatform.NETEASE -> profile != null
+                  MusicPlatform.QQ -> qqAccount != null
+                  MusicPlatform.BILIBILI -> biliAccount != null
+                  MusicPlatform.LOCAL -> true
+                }
+                if (signed) target.shortName else "登${target.shortName}"
+              }.toImmutableList()
+            }
+            val activePlatformIdx = enabledPlatforms.indexOf(platform).coerceAtLeast(0)
+            val platformHighlighted = category != "聚合歌单" && activeSubList == "playlists"
+            val targetBrand = Color(platform.brandColor)
+            val brandColor by animateColorAsState(
+              targetValue = if (platformHighlighted) targetBrand else targetBrand.copy(alpha = 0.65f),
+              label = "libraryPlatformBrand",
             )
-            if (config.isEnabled(MusicPlatform.QQ)) PlatformStatusChip(
-              platform = MusicPlatform.QQ,
-              nickname = qqAccount?.nickname,
-              modifier = Modifier.weight(1f),
-              selected = platform == MusicPlatform.QQ && category != "聚合歌单" && activeSubList == "playlists",
-              onClick = { selectPlatform(MusicPlatform.QQ, qqAccount != null) },
-            )
-            if (config.isEnabled(MusicPlatform.BILIBILI)) PlatformStatusChip(
-              platform = MusicPlatform.BILIBILI,
-              nickname = biliAccount?.nickname,
-              modifier = Modifier.weight(1f),
-              selected = platform == MusicPlatform.BILIBILI && category != "聚合歌单" && activeSubList == "playlists",
-              onClick = { selectPlatform(MusicPlatform.BILIBILI, biliAccount != null) },
+            MochiTabRow(
+              tabs = platformTabs,
+              selectedIndex = activePlatformIdx,
+              onSelect = { idx ->
+                val target = enabledPlatforms[idx]
+                val signed = when (target) {
+                  MusicPlatform.NETEASE -> profile != null
+                  MusicPlatform.QQ -> qqAccount != null
+                  MusicPlatform.BILIBILI -> biliAccount != null
+                  MusicPlatform.LOCAL -> true
+                }
+                selectPlatform(target, signed)
+              },
+              modifier = Modifier.fillMaxWidth(),
+              scrollable = false,
+              colors = MochiTabBarDefaults.colors(
+                container = Color.Transparent,
+                selectedContent = brandColor,
+                content = MaterialTheme.colorScheme.onSurfaceVariant,
+                indicator = brandColor,
+              ),
             )
           }
         }
@@ -469,16 +567,15 @@ fun LibraryScreen(
                 selected = activeSubList == "recent",
                 modifier = Modifier.weight(1f),
                 onClick = {
-                  if (profile == null && biliAccount == null) {
-                    if (config.isEnabled(MusicPlatform.NETEASE)) onOpenLogin(MusicPlatform.NETEASE)
-                    else if (config.isEnabled(MusicPlatform.BILIBILI)) onOpenLogin(MusicPlatform.BILIBILI)
-                    else catalog.toast("QQ 音乐暂不支持最近播放")
-                  } else {
-                    scope.launch {
-                      loading = true
-                      val ncmRecent = if (profile != null) runCatching { api.getRecentPlays(50) }.getOrDefault(emptyList()) else emptyList()
-                      val biliRecent = if (biliAccount != null) multiSource.getBilibiliHistoryTracks() else emptyList()
-                      recentTracks = ncmRecent + biliRecent
+                  val anySignedIn = profile != null || qqAccount != null || biliAccount != null
+                  scope.launch {
+                    loading = true
+                    val fetched = loadRecentPlays()
+                    if (!anySignedIn && fetched.isEmpty()) {
+                      loading = false
+                      onOpenLogin(platform)
+                    } else {
+                      recentTracks = fetched
                       activeSubList = "recent"
                       loading = false
                     }
@@ -512,22 +609,38 @@ fun LibraryScreen(
     }
 
     item {
-      com.cloudy.player.ui.visual.CompactTabs(
-        categories, if (activeSubList == "playlists") categories.indexOf(category) else -1,
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp), fitLabels = true, allowScroll = false,
-      ) { index ->
-        chosen = categories[index]
-        activeSubList = "playlists"
-      }
+      SingleChoiceChips(
+        labels = categories,
+        selected = if (activeSubList == "playlists") categories.indexOf(category) else -1,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        spacing = 8.dp,
+        onSelect = { index ->
+          chosen = categories[index]
+          activeSubList = "playlists"
+        },
+      )
       if (activeSubList == "playlists") Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-          val contrast = if (LocalGlassStyle.current.dark) Modifier.background(Color(0xFFE4E4E6), CircleShape) else Modifier
-          Row(Modifier.heightIn(min = 40.dp).clip(CircleShape).then(contrast)
-            .clickable { picker = true }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(19.dp), tint = Color.Black)
-            Text("${sorts[sort]}  ·  ${ordered.size}", color = Color.Black, style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Row(
+            Modifier
+              .heightIn(min = 40.dp)
+              .mochiPressDeform()
+              .clip(CircleShape)
+              .clickable { picker = true }
+              .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+          ) {
+            Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Text(
+              "${sorts[sort]}  ·  ${ordered.size}",
+              color = MaterialTheme.colorScheme.onSurface,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
           GlassMenu(picker, { picker = false }) {
             sorts.forEachIndexed { index, name ->
@@ -536,8 +649,12 @@ fun LibraryScreen(
           }
         }
         Spacer(Modifier.weight(1f))
-        IconButton({ grid = !grid; options.edit().putBoolean("grid",grid).apply() }) {
-          Icon(if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, "切换列表与网格")
+        MochiIconButton({ grid = !grid; options.edit().putBoolean("grid", grid).apply() }, style = MochiButtonStyle.Text) {
+          Icon(
+            if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+            "切换列表与网格",
+            tint = MaterialTheme.colorScheme.onSurface,
+          )
         }
       }
     }
@@ -601,8 +718,9 @@ fun LibraryScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
-              FilledTonalButton(
+              MochiButton(
                 onClick = { newAggName = ""; showCreateAggDialog = true },
+                style = MochiButtonStyle.Tonal,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
               ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -637,11 +755,11 @@ fun LibraryScreen(
             }
           }
         }
-        if (needsLogin) item(key = "lib_need_login") { TextButton({ onOpenLogin(platform) }) { Text("点此登录或重新授权 ${platform.shortName}") } }
+        if (needsLogin) item(key = "lib_need_login") { MochiButton({ onOpenLogin(platform) }, style = MochiButtonStyle.Text) { Text("点此登录或重新授权 ${platform.shortName}") } }
         else {
           if (failure.isNotEmpty()) {
             item(key = "lib_retry_banner") {
-              TextButton({ reload++ }) { Text("$failure · 点击重试") }
+              MochiButton({ reload++ }, style = MochiButtonStyle.Text) { Text("$failure · 点击重试") }
             }
           }
           if (ordered.isEmpty() && failure.isEmpty()) item(key = "lib_empty_hint") {
@@ -665,7 +783,7 @@ fun LibraryScreen(
             repeat(count) { index ->
               val item = row.getOrNull(index)
               if (item == null) Spacer(Modifier.weight(1f))
-              else Box(Modifier.weight(1f).clickable {
+              else Box(Modifier.weight(1f).mochiPressDeform().clickable {
                 if (item.playlist != null) onOpenPlaylist(item.playlist) else catalog.open(item)
               }) {
                 val image: @Composable (Modifier) -> Unit = { bounds ->
@@ -704,6 +822,11 @@ fun LibraryScreen(
       }
     }
   }
+  MochiRefreshIndicator(
+    state = refreshState,
+    modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+  )
+  }
 
   CloudyGrowDialog(
     visible = showCreateAggDialog,
@@ -729,8 +852,8 @@ fun LibraryScreen(
           modifier = Modifier.fillMaxWidth(),
         )
         Row(modifier = Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          TextButton(onClick = { showCreateAggDialog = false }) { Text("取消") }
-          Button(
+          MochiButton(onClick = { showCreateAggDialog = false }, style = MochiButtonStyle.Text) { Text("取消") }
+          MochiButton(
             enabled = newAggName.isNotBlank(),
             onClick = {
               val created = multiAccountStore.createLocalPlaylist(newAggName)
@@ -753,7 +876,7 @@ private fun QuickTile(
   modifier: Modifier = Modifier,
 ) {
   // Keep a full touch target around the half-height glass capsule.
-  Box(modifier.heightIn(min = 48.dp).clip(CircleShape)
+  Box(modifier.heightIn(min = 48.dp).mochiPressDeform().clip(CircleShape)
     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
     contentAlignment = Alignment.Center) {
     Box(Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(CircleShape)
@@ -762,8 +885,14 @@ private fun QuickTile(
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(17.dp), tint = if (icon == Icons.Rounded.Favorite) HeartRed else MaterialTheme.colorScheme.onSurface)
-        Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-          fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        Text(
+          title,
+          color = MaterialTheme.colorScheme.onSurface,
+          style = MaterialTheme.typography.labelMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        )
       }
     }
   }
@@ -782,45 +911,6 @@ private fun EmptyHint(text: String) {
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-  }
-}
-
-@Composable
-private fun PlatformStatusChip(
-  platform: MusicPlatform,
-  nickname: String?,
-  selected: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val signed = !nickname.isNullOrBlank()
-  val brand = Color(platform.brandColor)
-  Surface(
-    shape = RoundedCornerShape(12.dp),
-    border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, brand.copy(alpha = 0.7f)) else null,
-    color = if (signed) brand.copy(alpha = if (selected) 0.20f else 0.075f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-    modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-    ) {
-      Box(
-        modifier = Modifier
-          .size(7.dp)
-          .clip(CircleShape)
-          .background(if (signed) brand else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
-      )
-      Text(
-        text = if (signed) platform.shortName else "登${platform.shortName}",
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (signed) FontWeight.Bold else FontWeight.Medium,
-        color = if (signed) brand else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
   }
 }
 

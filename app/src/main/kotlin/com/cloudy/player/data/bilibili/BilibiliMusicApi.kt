@@ -822,27 +822,70 @@ class BilibiliMusicApi(private val accountStore: MultiAccountStore) {
       val data = biliGet("/x/player/wbi/v2", mapOf("bvid" to bvid, "cid" to cid), useWbi = true)
       val subs = ((data["data"] as? JsonObject)?.get("subtitle") as? JsonObject)?.get("subtitles") as? JsonArray
         ?: return@runCatching LyricTexts()
-      val subUrl = subs.mapNotNull { (it as? JsonObject)?.str("subtitle_url")?.takeIf { u -> u.isNotBlank() } }
-        .firstOrNull() ?: return@runCatching LyricTexts()
-      val subJson = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(normalizeImage(subUrl))
+      val entries = subs.mapNotNull { el ->
+        val obj = el as? JsonObject ?: return@mapNotNull null
+        val url = obj.str("subtitle_url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        Triple(obj.str("lan").lowercase(), obj.str("lan_doc").lowercase(), url)
+      }
+      if (entries.isEmpty()) return@runCatching LyricTexts()
+
+      fun isChineseSub(lan: String, doc: String): Boolean =
+        lan.startsWith("zh") || lan.startsWith("ai-zh") || "中文" in doc
+
+      val zhEntry = entries.firstOrNull { (lan, doc, _) -> isChineseSub(lan, doc) }
+      val nonZhEntry = entries.firstOrNull { (lan, doc, _) -> !isChineseSub(lan, doc) }
+      val primaryEntry = nonZhEntry ?: entries.first()
+      val transEntry = zhEntry?.takeIf { it.third != primaryEntry.third }
+
+      suspend fun fetchSubtitleBody(url: String): JsonArray? = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(normalizeImage(url))
         buildHeaders("").forEach { (k, v) -> req.header(k, v) }
         client.newCall(req.build()).execute().use { res ->
           if (!res.isSuccessful) return@use null
-          json.parseToJsonElement(res.body?.string().orEmpty()).jsonObject
+          json.parseToJsonElement(res.body?.string().orEmpty()).jsonObject["body"] as? JsonArray
         }
-      } ?: return@runCatching LyricTexts()
-      val body = subJson["body"] as? JsonArray ?: return@runCatching LyricTexts()
-      val lrc = body.mapNotNull { el ->
-        val line = el as? JsonObject ?: return@mapNotNull null
-        val content = line.str("content")
-        if (content.isBlank()) return@mapNotNull null
-        val from = line["from"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-        formatLrcTime(from) + content
-      }.joinToString("\n")
-      LyricTexts(lrc = lrc)
+      }
+
+      val primaryBody = fetchSubtitleBody(primaryEntry.third) ?: return@runCatching LyricTexts()
+      if (transEntry != null) {
+        val lrc = formatBiliSubtitleLrc(primaryBody)
+        val transBody = runCatching { fetchSubtitleBody(transEntry.third) }.getOrNull()
+        val trans = transBody?.let(::formatBiliSubtitleLrc).orEmpty()
+        LyricTexts(lrc = lrc, translation = trans)
+      } else {
+        // Handle single-track bilingual CC subtitles (original line + "\n" + Chinese translation line)
+        val lrcLines = mutableListOf<String>()
+        val transLines = mutableListOf<String>()
+        for (el in primaryBody) {
+          val line = el as? JsonObject ?: continue
+          val rawContent = line.str("content")
+          if (rawContent.isBlank()) continue
+          val from = line["from"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+          val ts = formatLrcTime(from)
+          val parts = rawContent.split('\n').map { it.trim() }.filter { it.isNotBlank() }
+          if (parts.size >= 2) {
+            lrcLines += ts + parts[0]
+            transLines += ts + parts.drop(1).joinToString(" ")
+          } else {
+            lrcLines += ts + parts.first()
+          }
+        }
+        LyricTexts(
+          lrc = lrcLines.joinToString("\n"),
+          translation = transLines.joinToString("\n"),
+        )
+      }
     }.getOrDefault(LyricTexts())
   }
+
+  private fun formatBiliSubtitleLrc(body: JsonArray): String =
+    body.mapNotNull { el ->
+      val line = el as? JsonObject ?: return@mapNotNull null
+      val content = line.str("content").replace('\n', ' ').trim()
+      if (content.isBlank()) return@mapNotNull null
+      val from = line["from"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+      formatLrcTime(from) + content
+    }.joinToString("\n")
 
   // ---------------- Logged-in Bilibili Library (ported from wood3n/biu) ----------------
 

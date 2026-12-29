@@ -27,6 +27,15 @@ import com.cloudy.player.data.netease.*
 import com.cloudy.player.ui.components.BadgeTag
 import com.cloudy.player.ui.components.TrackRow
 import com.cloudy.player.ui.visual.*
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
@@ -106,40 +115,33 @@ internal fun SearchResults(
   }
   if (detail == null) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       // Multi-platform source filter strip (全部 / 网易云 / QQ / B站)
-      Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-          .background(MaterialTheme.colorScheme.onSurface.copy(0.055f)),
-      ) {
-        CompactTabs(
-          labels = filters.map { it.label },
-          selected = filters.indexOf(sourceFilter),
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp), inset = true,
-        ) { idx ->
-          state.sourceFilter = filters[idx]
-        }
-      }
-      BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val labels = kinds.map { it.label }
-        val split = stackSearchFilters(maxWidth, LocalDensity.current.fontScale)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-          .background(MaterialTheme.colorScheme.onSurface.copy(0.065f))) {
-          labels.chunked(if (split) 3 else 6).forEachIndexed { row, group ->
-            CompactTabs(group, kinds.indexOf(kind) - row * 3, Modifier.fillMaxWidth().padding(horizontal = 3.dp), inset = true) {
-              state.kind = kinds[it + row * 3]
-            }
-          }
-        }
-      }
+      SingleChoiceChips(
+        labels = filters.map { it.label },
+        selected = filters.indexOf(sourceFilter),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        spacing = 8.dp,
+        onSelect = { idx -> state.sourceFilter = filters[idx] },
+      )
+      // Search kind filter strip (单曲 / 专辑 / 歌手 / 歌单 / 用户 / 播客)
+      SingleChoiceChips(
+        labels = kinds.map { it.label },
+        selected = kinds.indexOf(kind),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        spacing = 8.dp,
+        onSelect = { idx -> state.kind = kinds[idx] },
+      )
     }
   }
   if (batch) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       val all = songs.map { it.id }.toSet()
-      TextButton(onClick = { selected = if (selected == all) emptySet() else all }) {
+      MochiButton(onClick = { selected = if (selected == all) emptySet() else all }, style = MochiButtonStyle.Text) {
         Text(if (selected == all) "取消全选" else "全选已加载")
       }
       Spacer(Modifier.weight(1f))
@@ -148,8 +150,8 @@ internal fun SearchResults(
         if (tracks.isNotEmpty()) onPlayTracks(if (shuffle) tracks.shuffled() else tracks, 0)
         batch = false
       }
-      TextButton(enabled = selected.isNotEmpty(), onClick = { play(false) }) { Text("播放 (${selected.size})") }
-      IconButton(enabled = selected.isNotEmpty(), onClick = { play(true) }) {
+      MochiButton(enabled = selected.isNotEmpty(), onClick = { play(false) }, style = MochiButtonStyle.Tonal) { Text("播放 (${selected.size})") }
+      MochiIconButton(enabled = selected.isNotEmpty(), onClick = { play(true) }, style = MochiButtonStyle.Text) {
         Icon(Icons.Rounded.Shuffle, "随机播放所选歌曲")
       }
     }
@@ -158,8 +160,20 @@ internal fun SearchResults(
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val wide = canShareBar(maxWidth, LocalDensity.current.fontScale)
     val reveal = key(results) { Modifier.popIn(fromTop = true) }
-    LazyColumn(Modifier.fillMaxSize().then(reveal), state = results.scroll,
-      contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 20.dp)) {
+    val fullMotion = !LocalGlassStyle.current.prefs.powerSaver &&
+      LocalGlassStyle.current.prefs.motionLevel == MotionLevel.FULL
+    val resOverscroll = rememberCloudyOverscrollEffect()
+    LazyColumn(
+      Modifier
+        .fillMaxSize()
+        .then(reveal)
+        .cloudyShortListBounce(resOverscroll, results.scroll::canScrollAny)
+        .mochiListBehavior(results.scroll, velocityBlur = fullMotion),
+      state = results.scroll,
+      overscrollEffect = resOverscroll,
+      flingBehavior = MochiScrollDefaults.flingBehavior(),
+      contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 20.dp),
+    ) {
       itemsIndexed(songs, key = { index, track -> "song_${track.id}_$index" }) { index, song ->
         TrackRow(track = song, index = index + 1, isCurrent = song.id == currentTrackId,
           liked = catalog.favorite(SearchKind.SONG, song.id), albumColumn = wide, checked = if (batch) song.id in selected else null,
@@ -175,12 +189,12 @@ internal fun SearchResults(
       item {
         Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
           when {
-            error != null -> TextButton(onClick = { error = null; request = page?.size ?: 0 }) {
+            error != null -> MochiButton(onClick = { error = null; request = page?.size ?: 0 }, style = MochiButtonStyle.Text) {
               Text("${error.orEmpty()} · 重试")
             }
             request >= 0 -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             page == null || page.size == 0 -> Text("暂无相关内容")
-            !results.ended -> TextButton(onClick = { request = page.size }) { Text("加载更多") }
+            !results.ended -> MochiButton(onClick = { request = page.size }, style = MochiButtonStyle.Tonal) { Text("加载更多") }
           }
         }
       }
@@ -192,7 +206,7 @@ internal fun SearchResults(
 private fun CatalogRow(item: SearchEntry, open: () -> Unit) {
   val colors = MaterialTheme.colorScheme
   val round = item.kind == SearchKind.ARTIST || item.kind == SearchKind.USER
-  Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp, vertical = 8.dp),
+  Row(Modifier.fillMaxWidth().mochiPressDeform().clickable(onClick = open).padding(horizontal = 16.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically) {
     Box(Modifier.size(48.dp).clip(if (round) CircleShape else RoundedCornerShape(10.dp))
       .background(colors.surfaceVariant), contentAlignment = Alignment.Center) {

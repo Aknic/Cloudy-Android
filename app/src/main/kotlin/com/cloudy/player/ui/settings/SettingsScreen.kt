@@ -46,13 +46,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.cloudy.player.ui.visual.CompactTabs
+import com.cloudy.player.ui.visual.SingleChoiceChips
 import com.cloudy.player.ui.visual.showSettingsTitle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.pm.PackageInfoCompat
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
 import com.cloudy.player.ui.visual.EdgeBar
 import com.cloudy.player.ui.visual.fadePage
-import com.cloudy.player.ui.visual.MovingPage
+import com.cloudy.player.ui.visual.atSpeed
+import ui.feice.mochi.anim.MochiMotionTokens
+import ui.feice.mochi.effect.content.MochiBlurCrossfade
+import ui.feice.mochi.effect.content.MochiBlurTransitions
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -108,10 +115,19 @@ import com.cloudy.player.data.netease.UserProfile
 import com.cloudy.player.ui.theme.resolveFontFamily
 import com.cloudy.player.ui.visual.BackdropMode
 import com.cloudy.player.ui.visual.CloudyBackdrop
-import com.cloudy.player.ui.visual.GlassSurface
+import androidx.compose.foundation.layout.heightIn
+import ui.feice.mochi.basic.MochiSwitchDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import com.cloudy.player.ui.visual.GlassPreview
 import com.cloudy.player.ui.visual.GlassPlace
 import com.cloudy.player.ui.visual.LocalGlassStyle
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.basic.MochiSlider
+import ui.feice.mochi.basic.MochiSwitch
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
 import kotlin.math.roundToInt
 
 private val settingsTabs = listOf("外观", "播放页", "首页", "账号", "下载")
@@ -119,6 +135,7 @@ private val settingsTabs = listOf("外观", "播放页", "首页", "账号", "�
 @Composable
 fun SettingsScreen(
   reportStatus: String,
+  qqReportStatus: String = "",
   prefs: AppPreferences,
   profile: UserProfile?,
   coverPalette: List<Color>,
@@ -147,8 +164,8 @@ fun SettingsScreen(
       }
       val name = info.versionName.orEmpty().ifBlank { "1.0" }
       val code = PackageInfoCompat.getLongVersionCode(info)
-      "Cloudy v$name ($code)"
-    }.getOrDefault("Cloudy")
+      "Cloudy Mochi v$name ($code)"
+    }.getOrDefault("Cloudy Mochi")
   }
   val qqAccount = multiAccountStore?.qqAccount?.collectAsState()?.value
   val biliAccount = multiAccountStore?.bilibiliAccount?.collectAsState()?.value
@@ -186,23 +203,47 @@ fun SettingsScreen(
         BoxWithConstraints(Modifier.fillMaxWidth().statusBarsPadding()) {
           val showTitle = maxWidth >= 410.dp && showSettingsTitle(maxWidth, LocalDensity.current.fontScale)
           Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            MochiIconButton(onClick = onBack, style = MochiButtonStyle.Text) {
               Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
             }
             if (showTitle) {
               Text("设置", modifier = Modifier.padding(end = 10.dp),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            CompactTabs(settingsTabs, activeTab, Modifier.weight(1f), place = GlassPlace.DIALOG) { activeTab = it }
+            SingleChoiceChips(
+              labels = settingsTabs,
+              selected = activeTab,
+              modifier = Modifier.weight(1f),
+              contentPadding = PaddingValues(end = 4.dp),
+              spacing = 6.dp,
+              onSelect = { activeTab = it },
+            )
           }
         }
       }
     },
   ) { innerPadding ->
-    MovingPage(activeTab, Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()).fadePage(top = 0.dp), order = { it }) { tab ->
+    val tabTransition = remember(prefs.motionLevel, prefs.powerSaver, prefs.motionSpeed) {
+      val animate = !prefs.powerSaver && prefs.motionLevel != MotionLevel.OFF
+      MochiBlurTransitions.Subtle.copy(
+        blur = if (animate && prefs.motionLevel == MotionLevel.FULL) 3.dp else 0.dp,
+        enter = if (animate) MochiMotionTokens.Present.atSpeed(prefs.motionSpeed) else androidx.compose.animation.core.snap(),
+        exit = if (animate) MochiMotionTokens.Settle.atSpeed(prefs.motionSpeed) else androidx.compose.animation.core.snap(),
+      )
+    }
+    MochiBlurCrossfade(activeTab, Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()).fadePage(top = 0.dp),
+      transition = tabTransition, contentAlignment = Alignment.TopStart) { tab ->
+      val fullMotion = !prefs.powerSaver && prefs.motionLevel == MotionLevel.FULL
+      val settingsOverscroll = rememberCloudyOverscrollEffect()
       LazyColumn(
         state = tabScroll[tab],
-        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+        overscrollEffect = settingsOverscroll,
+        flingBehavior = MochiScrollDefaults.flingBehavior(),
+        modifier = Modifier
+          .fillMaxSize()
+          .navigationBarsPadding()
+          .cloudyShortListBounce(settingsOverscroll, tabScroll[tab]::canScrollAny)
+          .mochiListBehavior(tabScroll[tab], velocityBlur = fullMotion),
         contentPadding = PaddingValues(
           start = 16.dp,
           end = 16.dp,
@@ -223,7 +264,7 @@ fun SettingsScreen(
                   selectedIndex = ThemePreference.entries.indexOf(prefs.theme),
                   onSelect = { idx -> onChooseTheme(ThemePreference.entries[idx]) },
                 )
-
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.09f))
                 val sources = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                   AccentSource.entries
                 } else {
@@ -236,6 +277,7 @@ fun SettingsScreen(
                   onSelect = { idx -> sessionStore.updatePreferences { it.copy(accentSource = sources[idx]) } },
                 )
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.09f))
                 if (prefs.accentSource == AccentSource.PRESET) {
                   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -331,21 +373,21 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                   ) {
-                    OutlinedButton(
+                    MochiButton(
                       onClick = { bgImagePicker.launch(arrayOf("image/*")) },
                       modifier = Modifier.weight(1f),
-                      shape = RoundedCornerShape(12.dp),
+                      style = MochiButtonStyle.Outlined,
                     ) {
                       Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                       Spacer(Modifier.width(6.dp))
                       Text("更换图片")
                     }
-                    OutlinedButton(
+                    MochiButton(
                       onClick = {
                         sessionStore.clearBackgroundImage()
                         bgImportHint = "已恢复默认背景"
                       },
-                      shape = RoundedCornerShape(12.dp),
+                      style = MochiButtonStyle.Outlined,
                     ) {
                       Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                       Spacer(Modifier.width(4.dp))
@@ -367,10 +409,10 @@ fun SettingsScreen(
                     onValueChange = { v -> sessionStore.updatePreferences { it.copy(customBgBlur = v) } },
                   )
                 } else {
-                  OutlinedButton(
+                  MochiButton(
                     onClick = { bgImagePicker.launch(arrayOf("image/*")) },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    style = MochiButtonStyle.Outlined,
                   ) {
                     Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -435,6 +477,9 @@ fun SettingsScreen(
                   }
                 }
 
+                SegmentedRow("玻璃渲染", listOf("Mochi", "Cloudy"), if (prefs.mochiGlass) 0 else 1) { index ->
+                  sessionStore.updatePreferences { it.copy(mochiGlass = index == 0) }
+                }
                 GlassPreview(coverPalette.getOrNull(1) ?: accent)
                 val clarity = prefs.glassClarity(dark)
                 SliderRow(
@@ -443,7 +488,7 @@ fun SettingsScreen(
                   value = clarity, range = 0f..1f,
                   onValueChange = { v -> sessionStore.updatePreferences { it.withClarity(dark, v) } },
                 )
-                SliderRow(
+                if (!prefs.mochiGlass) SliderRow(
                   title = "折射强度",
                   valueLabel = "${(prefs.glassRefraction.coerceIn(0f, 1f) * 100).roundToInt()}%",
                   value = prefs.glassRefraction, range = 0f..1f,
@@ -452,11 +497,14 @@ fun SettingsScreen(
                 val style = LocalGlassStyle.current
                 Text(when {
                   prefs.powerSaver -> "省电模式下暂不渲染玻璃。"
+                  prefs.mochiGlass && Build.VERSION.SDK_INT < 29 -> "此系统使用半透明底色。"
+                  prefs.mochiGlass && Build.VERSION.SDK_INT < 33 -> "此系统使用毛玻璃，实时折射需要 Android 13。"
                   Build.VERSION.SDK_INT < 31 -> "此设备使用半透明底色，实时模糊需要 Android 12。"
                   Build.VERSION.SDK_INT < 33 -> "此设备使用毛玻璃，实时折射需要 Android 13。"
                   style.previewKind == GlassKind.PLAIN -> "当前为纯色，请在下方选择玻璃材质。"
                   style.previewKind != GlassKind.LIQUID -> "毛玻璃只模糊背景。选择液态玻璃可预览折射。"
                   clarity == 0f -> "透明度为零时看不到背景，请提高透明度以查看折射。"
+                  prefs.mochiGlass -> "Mochi 使用标准玻璃和加厚弹窗。切到 Cloudy 可手动调节折射强度。"
                   else -> "透明度越高，背景越清晰。折射集中在玻璃边缘。浅色和深色的透明度分别保存。"
                 }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
@@ -472,7 +520,7 @@ fun SettingsScreen(
                 }
                 val options = GlassKind.entries.map { if (it == GlassKind.PLAIN) "纯色" else it.label }
                 GlassPlace.entries.filterNot { it == GlassPlace.ANALYSIS }.forEach { place ->
-                  SegmentedRow(place.label, options, place.selected(prefs).ordinal) { idx ->
+                  SegmentedRow(if (place == GlassPlace.DIALOG) "对话框" else place.label, options, place.selected(prefs).ordinal) { idx ->
                     sessionStore.updatePreferences { place.select(it, GlassKind.entries[idx]) }
                   }
                 }
@@ -522,12 +570,22 @@ fun SettingsScreen(
             // 4. 文字
             item {
               SettingsGroupCard(title = "文字与字体") {
+                var fontScaleDraft by remember { mutableStateOf<Float?>(null) }
+                val displayFontScale = fontScaleDraft ?: prefs.uiFontScale
                 SliderRow(
                   title = "界面字号缩放",
-                  valueLabel = "${(prefs.uiFontScale * 100).roundToInt()}%",
-                  value = prefs.uiFontScale,
+                  valueLabel = "${(displayFontScale * 100).roundToInt()}%",
+                  value = displayFontScale,
                   range = 0.85f..1.25f,
-                  onValueChange = { v -> sessionStore.updatePreferences { it.copy(uiFontScale = v) } },
+                  onValueChange = { v ->
+                    fontScaleDraft = (v.coerceIn(0.85f, 1.25f) * 100f).roundToInt() / 100f
+                  },
+                  onValueChangeFinished = {
+                    fontScaleDraft?.let { target ->
+                      sessionStore.updatePreferences { it.copy(uiFontScale = target) }
+                    }
+                    fontScaleDraft = null
+                  },
                 )
 
                 FontChoiceBlock(
@@ -672,7 +730,24 @@ fun SettingsScreen(
             }
 
             item {
-              SettingsGroupCard(title = "歌词排版与内容") {
+              val hasCustomLyricScale = prefs.lyricFontScale != 1.0f ||
+                prefs.lyricTranslationScale != 1.0f ||
+                prefs.lyricRomanScale != 1.0f
+              SettingsGroupCard(
+                title = "歌词排版与内容",
+                actionLabel = if (hasCustomLyricScale) "重置字号" else null,
+                onAction = if (hasCustomLyricScale) {
+                  {
+                    sessionStore.updatePreferences {
+                      it.copy(
+                        lyricFontScale = 1.0f,
+                        lyricTranslationScale = 1.0f,
+                        lyricRomanScale = 1.0f,
+                      )
+                    }
+                  }
+                } else null,
+              ) {
                 SegmentedRow("歌词排版", listOf("滚动", "透视"), if (prefs.lyricPerspective) 1 else 0) { index ->
                   sessionStore.updatePreferences { it.copy(lyricPerspective = index == 1) }
                 }
@@ -686,7 +761,36 @@ fun SettingsScreen(
                   valueLabel = "${(prefs.lyricFontScale * 100).roundToInt()}%",
                   value = prefs.lyricFontScale,
                   range = 0.75f..1.50f,
-                  onValueChange = { v -> sessionStore.updatePreferences { it.copy(lyricFontScale = v) } },
+                  onValueChange = { v ->
+                    val next = (v.coerceIn(0.75f, 1.50f) * 100f).roundToInt() / 100f
+                    if (next != prefs.lyricFontScale) {
+                      sessionStore.updatePreferences { it.copy(lyricFontScale = next) }
+                    }
+                  },
+                )
+                SliderRow(
+                  title = "翻译歌词字号",
+                  valueLabel = "${(prefs.lyricTranslationScale * 100).roundToInt()}%",
+                  value = prefs.lyricTranslationScale,
+                  range = 0.70f..1.60f,
+                  onValueChange = { v ->
+                    val next = (v.coerceIn(0.70f, 1.60f) * 100f).roundToInt() / 100f
+                    if (next != prefs.lyricTranslationScale) {
+                      sessionStore.updatePreferences { it.copy(lyricTranslationScale = next) }
+                    }
+                  },
+                )
+                SliderRow(
+                  title = "罗马音字号",
+                  valueLabel = "${(prefs.lyricRomanScale * 100).roundToInt()}%",
+                  value = prefs.lyricRomanScale,
+                  range = 0.70f..1.60f,
+                  onValueChange = { v ->
+                    val next = (v.coerceIn(0.70f, 1.60f) * 100f).roundToInt() / 100f
+                    if (next != prefs.lyricRomanScale) {
+                      sessionStore.updatePreferences { it.copy(lyricRomanScale = next) }
+                    }
+                  },
                 )
                 SegmentedRow(
                   label = "歌词对齐",
@@ -717,13 +821,13 @@ fun SettingsScreen(
                 }
                 ToggleRow(
                   title = "默认显示翻译",
-                  subtitle = "在原文歌词下方显示中文意译",
+                  subtitle = "在原文歌词下方显示中文意译（支持网易云、QQ 音乐与 B 站）",
                   checked = prefs.showTranslation,
                   onCheckedChange = sessionStore::setShowTranslation,
                 )
                 ToggleRow(
-                  title = "默认显示音译",
-                  subtitle = "在日文/韩文歌词上方显示罗马音读音",
+                  title = "默认显示罗马音",
+                  subtitle = "在日文/韩文歌词上方显示罗马音读音（支持网易云、QQ 音乐与 B 站）",
                   checked = prefs.showRoman,
                   onCheckedChange = sessionStore::setShowRoman,
                 )
@@ -851,9 +955,10 @@ fun SettingsScreen(
                           style = MaterialTheme.typography.bodySmall,
                           color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Switch(
+                        MochiSwitch(
                           checked = folded,
                           onCheckedChange = { sessionStore.toggleLibraryGroupFolded(entry, it) },
+                          colors = MochiSwitchDefaults.colors(checkedTrack = MaterialTheme.colorScheme.primary),
                         )
                       }
                     }
@@ -905,7 +1010,7 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 }
-                if (multiConfig?.isEnabled(MusicPlatform.QQ) != false)
+                if (multiConfig?.isEnabled(MusicPlatform.QQ) != false) {
                 PlatformAccountRow(
                   platform = MusicPlatform.QQ,
                   nickname = qqAccount?.nickname,
@@ -922,6 +1027,25 @@ fun SettingsScreen(
                   }) else null,
                   onLogout = { onLogout(MusicPlatform.QQ) },
                 )
+
+                val qqScrobbleOn = qqAccount != null && prefs.qqScrobbleEnabled
+                ToggleRow(
+                  title = "QQ 音乐上报听歌记录",
+                  subtitle = if (qqAccount == null) "登录 QQ 音乐后可开启，通过播放计数与时长信标上报"
+                    else "切歌时通过 y.qq.com 播放计数与时长信标上报实听时长",
+                  checked = qqScrobbleOn,
+                ) { on ->
+                  if (qqAccount == null) onOpenLogin(MusicPlatform.QQ)
+                  else sessionStore.updatePreferences { it.copy(qqScrobbleEnabled = on) }
+                }
+                if (qqScrobbleOn) {
+                  Text(
+                    qqReportStatus.ifEmpty { "等待播放 QQ 音乐在线歌曲" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                }
 
                 HorizontalDivider()
 
@@ -1045,13 +1169,14 @@ private fun NowPlayingLivePreviewCard(
     resolveFontFamily(prefs.effectiveLyricFont, prefs.effectiveLyricCustomFontPath)
   }
   val align = if (prefs.lyricAlign == LyricAlign.CENTER) TextAlign.Center else TextAlign.Start
+  val sizes = com.cloudy.player.ui.nowplaying.resolveLyricFontSizes(prefs)
   val scale = prefs.lyricFontScale.coerceIn(0.75f, 1.50f)
   val glowColor = coverPalette.getOrNull(1) ?: MaterialTheme.colorScheme.primary
 
   Box(
     modifier = Modifier
       .fillMaxWidth()
-      .height(148.dp)
+      .heightIn(min = 156.dp)
       .clip(RoundedCornerShape(20.dp))
       .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp)),
   ) {
@@ -1063,14 +1188,28 @@ private fun NowPlayingLivePreviewCard(
       powerSaver = prefs.powerSaver,
       motionLevel = prefs.motionLevel,
       interactive = false,
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier.matchParentSize(),
     )
     Column(
       modifier = Modifier
-        .fillMaxSize()
+        .fillMaxWidth()
         .padding(18.dp),
       verticalArrangement = Arrangement.Center,
     ) {
+      if (prefs.showRoman) {
+        Text(
+          text = "Kaze ga kumo o nuke, kono senritsu o terasu",
+          style = TextStyle(
+            fontFamily = lyricFont,
+            fontSize = sizes.romanSp.coerceAtMost(24f).sp,
+            lineHeight = (sizes.romanSp.coerceAtMost(24f) * 1.35f).sp,
+            color = Color.White.copy(alpha = 0.72f),
+            textAlign = align,
+          ),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(3.dp))
+      }
       Text(
         text = "风穿过云端，照亮此刻旋律",
         style = TextStyle(
@@ -1091,8 +1230,9 @@ private fun NowPlayingLivePreviewCard(
           text = "Through the clouds, illuminating the melody",
           style = TextStyle(
             fontFamily = lyricFont,
-            fontSize = (13f * scale.coerceAtMost(1.25f)).sp,
-            color = Color.White.copy(alpha = 0.78f),
+            fontSize = sizes.translationActiveSp.coerceAtMost(26f).sp,
+            lineHeight = (sizes.translationActiveSp.coerceAtMost(26f) * 1.35f).sp,
+            color = Color.White.copy(alpha = 0.80f),
             textAlign = align,
           ),
           modifier = Modifier.fillMaxWidth(),
@@ -1170,10 +1310,10 @@ private fun FontChoiceBlock(
     val families = builtIns.map { resolveFontFamily(it) }
     CompactTabs(builtIns.map { it.label }, builtIns.indexOf(selected), Modifier.fillMaxWidth(),
       place = GlassPlace.DIALOG, fontFor = { families[it] }) { onSelect(builtIns[it]) }
-    OutlinedButton(
+    MochiButton(
       onClick = onImportCustom,
       modifier = Modifier.fillMaxWidth(),
-      shape = RoundedCornerShape(12.dp),
+      style = MochiButtonStyle.Outlined,
     ) {
       Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
       Spacer(Modifier.width(6.dp))
@@ -1195,37 +1335,24 @@ private fun SettingsGroupCard(
   onAction: (() -> Unit)? = null,
   content: @Composable () -> Unit,
 ) {
-  GlassSurface(
-    place = GlassPlace.DIALOG, corner = 18.dp,
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.primary,
-        )
-        if (actionLabel != null && onAction != null) {
-          Text(
-            text = actionLabel,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.clickable(onClick = onAction),
-          )
-        }
-      }
-      content()
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(.66f))
+      if (actionLabel != null && onAction != null) Text(actionLabel, Modifier.clickable(onClick = onAction).padding(4.dp),
+        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
+    SettingsSurface {
+      Column(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
     }
   }
+}
+
+@Composable
+internal fun SettingsSurface(content: @Composable () -> Unit) {
+  val fill = if (LocalGlassStyle.current.dark) Color(0xFF212126) else Color.White
+  Box(Modifier.fillMaxWidth().clip(MochiRoundedRectangle(22.dp)).background(fill)) { content() }
 }
 
 @Composable
@@ -1263,7 +1390,11 @@ private fun ToggleRow(
       }
     }
     Spacer(Modifier.width(12.dp))
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
+    MochiSwitch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      colors = MochiSwitchDefaults.colors(checkedTrack = MaterialTheme.colorScheme.primary),
+    )
   }
 }
 
@@ -1273,6 +1404,7 @@ private fun SliderRow(
   valueLabel: String,
   value: Float,
   range: ClosedFloatingPointRange<Float>,
+  onValueChangeFinished: (() -> Unit)? = null,
   onValueChange: (Float) -> Unit,
 ) {
   Column {
@@ -1283,10 +1415,12 @@ private fun SliderRow(
       Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
       Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     }
-    Slider(
+    MochiSlider(
       value = value.coerceIn(range.start, range.endInclusive),
       onValueChange = onValueChange,
       valueRange = range,
+      onValueChangeFinished = onValueChangeFinished,
+      modifier = Modifier.fillMaxWidth(),
     )
   }
 }
@@ -1327,13 +1461,13 @@ private fun ReorderableItemRow(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(34.dp)) {
+      MochiIconButton(onClick = onMoveUp, enabled = canMoveUp, size = 34.dp, style = MochiButtonStyle.Text) {
         Icon(Icons.Rounded.ArrowUpward, contentDescription = "上移", modifier = Modifier.size(18.dp))
       }
-      IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(34.dp)) {
+      MochiIconButton(onClick = onMoveDown, enabled = canMoveDown, size = 34.dp, style = MochiButtonStyle.Text) {
         Icon(Icons.Rounded.ArrowDownward, contentDescription = "下移", modifier = Modifier.size(18.dp))
       }
-      IconButton(onClick = onToggleShown, enabled = !shown || canHide, modifier = Modifier.size(34.dp)) {
+      MochiIconButton(onClick = onToggleShown, enabled = !shown || canHide, size = 34.dp, style = MochiButtonStyle.Text) {
         Icon(
           imageVector = if (shown) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
           contentDescription = if (shown) "隐藏" else "显示",
@@ -1421,15 +1555,15 @@ private fun PlatformAccountRow(
     }
     if (signedIn) {
       if (onDiagnose != null) {
-        TextButton(onClick = onDiagnose, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        MochiButton(onClick = onDiagnose, style = MochiButtonStyle.Text, contentPadding = PaddingValues(horizontal = 8.dp)) {
           Text("诊断")
         }
       }
-      TextButton(onClick = onLogout, contentPadding = PaddingValues(horizontal = 8.dp)) {
+      MochiButton(onClick = onLogout, style = MochiButtonStyle.Text, contentPadding = PaddingValues(horizontal = 8.dp)) {
         Text("退出")
       }
     } else {
-      TextButton(onClick = onLogin, contentPadding = PaddingValues(horizontal = 10.dp)) {
+      MochiButton(onClick = onLogin, style = MochiButtonStyle.Tonal, contentPadding = PaddingValues(horizontal = 12.dp)) {
         Text("登录")
       }
     }

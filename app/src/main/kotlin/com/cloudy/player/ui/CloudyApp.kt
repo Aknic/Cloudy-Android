@@ -3,9 +3,11 @@ package com.cloudy.player.ui
 import android.app.Activity
 import com.cloudy.player.ui.visual.RequestRefreshRate
 import com.cloudy.player.ui.visual.motionMillis
+import com.cloudy.player.ui.visual.atSpeed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
 import com.cloudy.player.ui.visual.ExpandEase
 import com.cloudy.player.ui.visual.RetreatEase
@@ -52,13 +54,30 @@ import com.cloudy.player.ui.visual.FloatingGlassSheet
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.cloudy.player.ui.visual.MenuSearch
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.cloudy.player.ui.mochi.LocalMochiToastState
+import com.cloudy.player.ui.mochi.cloudyNotice
+import ui.feice.mochi.effect.content.MochiBlurText
+import ui.feice.mochi.effect.symbol.MochiSymbol
+import com.cloudy.player.ui.mochi.HorizontalScrollTouchSlop
+import com.cloudy.player.ui.mochi.RestoreTouchSlop
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.preferVerticalScrollOverHorizontal
+import com.cloudy.player.ui.mochi.rememberCloudyHorizontalOverscrollEffect
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.anim.MochiMotionTokens
+import ui.feice.mochi.anim.MochiSprings
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.basic.MochiToastHost
+import ui.feice.mochi.basic.rememberMochiToastState
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
@@ -124,7 +143,7 @@ import com.cloudy.player.ui.theme.rememberThemeReveal
 import com.cloudy.player.ui.visual.BoundsRef
 import com.cloudy.player.ui.visual.CloudyEase
 import com.cloudy.player.ui.visual.CloudyGrowDialog
-import com.cloudy.player.ui.visual.CompactTabs
+import com.cloudy.player.ui.visual.FloatingNavigation
 import com.cloudy.player.ui.visual.EdgeBar
 import com.cloudy.player.ui.visual.GlassBackdrop
 import com.cloudy.player.ui.visual.GlassPlace
@@ -162,7 +181,7 @@ private data class MainScreen(val playlist: Playlist?, val catalog: CatalogPage?
 private class PanelCoordinates {
   var layout: androidx.compose.ui.layout.LayoutCoordinates? = null
 }
-private val NowPlayingRoundedShape = RoundedCornerShape(28.dp)
+private val NowPlayingRoundedShape = MochiRoundedRectangle(28.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,9 +221,10 @@ fun CloudyApp(app: CloudyApplication) {
   // On-demand glass capture counter: window FBO only records when a sheet/menu/dialog is open.
   val windowGlassDemand = remember { mutableIntStateOf(0) }
 
+  val mochiToastState = rememberMochiToastState()
   val catalogScope = androidx.compose.runtime.rememberCoroutineScope()
   val catalog = remember(profile?.userId, plugins.enabledPlatforms) {
-    CatalogState(app, profile?.userId, navigationState.pages, catalogScope) {
+    CatalogState(app, profile?.userId, navigationState.pages, catalogScope, mochiToastState::cloudyNotice) {
       val fromPlayer = showNowPlaying
       showNowPlaying = false
       fromPlayer
@@ -219,7 +239,6 @@ fun CloudyApp(app: CloudyApplication) {
   val feed = remember(profile?.userId, plugins.enabledPlatforms) { HomeFeed() }
   val searchState = remember(profile?.userId, plugins.enabledPlatforms) { SearchState() }
   val tabs = rememberSaveableStateHolder()
-  val snackbarHostState = remember { SnackbarHostState() }
 
   LaunchedEffect(plugins.enabledPlatforms) {
     catalog.pages.removeAll { !plugins.isEnabled(it.entry.platform) }
@@ -323,7 +342,7 @@ fun CloudyApp(app: CloudyApplication) {
 
   LaunchedEffect(playback.errorMessage) {
     val msg = playback.errorMessage ?: return@LaunchedEffect
-    snackbarHostState.showSnackbar(msg)
+    mochiToastState.cloudyNotice(msg)
     app.playerController.clearError()
   }
 
@@ -360,9 +379,9 @@ fun CloudyApp(app: CloudyApplication) {
   CloudyTheme(prefs = prefs, coverPalette = playback.coverPalette) {
     val reveal = rememberThemeReveal(showSettings && !showNowPlaying && !prefs.powerSaver, prefs.motionLevel)
     val style = GlassStyle(prefs, isDark)
-    val background = rememberGlassSource().takeIf { style.enabled }
-    val pageScene = rememberGlassSource(hasText = true).takeIf { style.enabled }
-    val window = rememberGlassSource(hasText = true).takeIf { style.enabled }
+    val background = rememberGlassSource(style = style, retainWallpaper = true).takeIf { style.enabled }
+    val pageScene = rememberGlassSource(hasText = true, style = style).takeIf { style.enabled }
+    val window = rememberGlassSource(hasText = true, style = style).takeIf { style.enabled }
     val needsWindowGlass = window != null &&
       (showQueue || showLogin || confirmClearQueue || windowGlassDemand.intValue > 0)
     val sampleBar = pageScene != null && style.kind(GlassPlace.BAR) != GlassKind.PLAIN &&
@@ -383,6 +402,7 @@ fun CloudyApp(app: CloudyApplication) {
       LocalBackdrop provides background,
       LocalWindowScene provides if (needsWindowGlass) window else background,
       LocalWindowGlassDemand provides windowGlassDemand,
+      LocalMochiToastState provides mochiToastState,
     ) {
       val playNext: (Track) -> Unit = { track ->
         app.playerController.playNextInQueue(track)
@@ -414,7 +434,8 @@ fun CloudyApp(app: CloudyApplication) {
             GlassBackdrop(background, playback.currentTrack?.coverUrl(600), playback.coverPalette)
 
             CompositionLocalProvider(LocalBottomContentPadding provides bottomScrollInset) {
-              // Single combined Offscreen fade layer (avoids nested double Offscreen FBOs).
+              // Single combined Offscreen fade layer: gently feathers scrolling pages into
+              // the borderless docked bottom navigation bar while letting MiniPlayer stay translucent.
               val bottomTransparentBand = (navBarHeightDp - 12.dp).coerceAtLeast(0.dp)
               val topFadeOffset = if (openPlaylist == null && currentPage == null) statusTopDp else null
               MovingPage(
@@ -448,11 +469,26 @@ fun CloudyApp(app: CloudyApplication) {
                   )
                 } else {
                   tabs.SaveableStateProvider("mainTabs") {
-                    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("mainPager"),
-                      userScrollEnabled = !showSettings && !showNowPlaying && !showLogin && !showQueue &&
-                        openPlaylist == null && currentPage == null,
-                    ) { tab ->
-                      Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    val pagerOverscroll = rememberCloudyHorizontalOverscrollEffect()
+                    HorizontalScrollTouchSlop(multiplier = 2.5f) {
+                      HorizontalPager(
+                        state = pager,
+                        overscrollEffect = pagerOverscroll,
+                        modifier = Modifier.fillMaxSize().testTag("mainPager"),
+                        userScrollEnabled = !showSettings && !showNowPlaying && !showLogin && !showQueue &&
+                          openPlaylist == null && currentPage == null,
+                      ) { tab ->
+                        RestoreTouchSlop {
+                          Box(
+                            Modifier
+                              .fillMaxSize()
+                              .statusBarsPadding()
+                              .preferVerticalScrollOverHorizontal(
+                                key = tab,
+                                pagerSlopMultiplier = 2.5f,
+                                isEdgeDrag = { dx -> (tab == 0 && dx > 0f) || (tab == 2 && dx < 0f) },
+                              ),
+                          ) {
                         when (tab) {
                           0 -> {
                             HomeScreen(
@@ -511,6 +547,8 @@ fun CloudyApp(app: CloudyApplication) {
                             )
                           }
                         }
+                          }
+                        }
                       }
                     }
                   }
@@ -546,8 +584,7 @@ fun CloudyApp(app: CloudyApplication) {
           }
 
           val navigation: @Composable (Modifier) -> Unit = { bounds ->
-            CompactTabs(
-              labels = listOf("发现", "搜索", "我的"),
+            FloatingNavigation(
               selected = if (showSettings || currentPage != null || openPlaylist != null) -1 else selectedTab,
               modifier = bounds,
             ) { tab ->
@@ -555,8 +592,9 @@ fun CloudyApp(app: CloudyApplication) {
                 pager.requestScrollToPage(tab)
               } else {
                 catalogScope.launch {
-                  val duration = if (prefs.motionLevel == MotionLevel.LITE) 180 else 320
-                  pager.animateScrollToPage(tab, animationSpec = tween(motionMillis(duration, prefs.motionSpeed), easing = CloudyEase))
+                  val spec = if (prefs.motionLevel == MotionLevel.LITE) MochiSprings.smooth<Float>(motionMillis(180, prefs.motionSpeed))
+                  else MochiMotionTokens.Page.atSpeed(prefs.motionSpeed)
+                  pager.animateScrollToPage(tab, animationSpec = spec)
                 }
               }
               catalog.pages.clear()
@@ -603,14 +641,6 @@ fun CloudyApp(app: CloudyApplication) {
             }
           }
 
-          if (!showNowPlaying) {
-            SnackbarHost(
-              hostState = snackbarHostState,
-              modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = bottomScrollInset + 8.dp),
-            )
-          }
         }
 
         // Layer 4: Settings overlay springing out of the top-right gear / customize button.
@@ -642,6 +672,7 @@ fun CloudyApp(app: CloudyApplication) {
             ) {
               SettingsScreen(
                 reportStatus = app.playerController.reports.status.collectAsState().value,
+                qqReportStatus = app.playerController.reports.qqStatus.collectAsState().value,
                 prefs = prefs,
                 profile = profile,
                 coverPalette = playback.coverPalette,
@@ -712,12 +743,8 @@ fun CloudyApp(app: CloudyApplication) {
           onDismiss = { showNowPlaying = false },
         )
 
-        if (showNowPlaying) {
-          SnackbarHost(
-            snackbarHostState,
-            Modifier.align(Alignment.BottomCenter).zIndex(10f).padding(bottom = 96.dp),
-          )
-        }
+        // Keep one host alive across page transitions so an in-flight notice isn't restarted.
+        MochiToastHost(mochiToastState, Modifier.zIndex(10f))
       }
 
       profile?.userId?.let { owner ->
@@ -746,10 +773,20 @@ fun CloudyApp(app: CloudyApplication) {
                   fontWeight = FontWeight.Bold,
                   modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { confirmClearQueue = true }) { Text("清空待播") }
+                MochiButton(onClick = { confirmClearQueue = true }, style = MochiButtonStyle.Text) { Text("清空待播") }
               }
               MenuSearch(query, "搜索歌曲或歌手") { query = it }
-              LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().height(380.dp)) {
+              val queueOverscroll = rememberCloudyOverscrollEffect()
+              LazyColumn(
+                state = listState,
+                overscrollEffect = queueOverscroll,
+                flingBehavior = MochiScrollDefaults.flingBehavior(),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(380.dp)
+                  .cloudyShortListBounce(queueOverscroll, listState::canScrollAny, allowPositive = false)
+                  .mochiListBehavior(listState, velocityBlur = false),
+              ) {
                 if (rows.isEmpty()) item { Text("没有匹配的歌曲", Modifier.padding(20.dp)) }
                 itemsIndexed(rows, key = { _, row -> row.index }) { _, row ->
                   val idx = row.index
@@ -785,14 +822,17 @@ fun CloudyApp(app: CloudyApplication) {
           Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("清空待播清单？", style = MaterialTheme.typography.titleLarge)
             Text("将停止当前播放，保留原有歌单和本地文件。")
-            Row(Modifier.align(Alignment.End)) {
-              TextButton(onClick = { confirmClearQueue = false }) { Text("取消") }
-              TextButton(onClick = {
-                confirmClearQueue = false
-                showQueue = false
-                showNowPlaying = false
-                app.playerController.clearQueue()
-              }) { Text("清空") }
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              MochiButton(onClick = { confirmClearQueue = false }, style = MochiButtonStyle.Text) { Text("取消") }
+              MochiButton(
+                onClick = {
+                  confirmClearQueue = false
+                  showQueue = false
+                  showNowPlaying = false
+                  app.playerController.clearQueue()
+                },
+                style = MochiButtonStyle.Tonal,
+              ) { Text("清空") }
             }
           }
         }
@@ -864,14 +904,14 @@ private fun NowPlayingOverlayHost(
       mounted = true
       when (motion) {
         MotionLevel.OFF -> npProgress.snapTo(1f)
-        MotionLevel.LITE -> npProgress.animateTo(1f, tween(ms(190), easing = CloudyEase))
-        MotionLevel.FULL -> npProgress.animateTo(1f, tween(ms(460), easing = ExpandEase))
+        MotionLevel.LITE -> npProgress.animateTo(1f, MochiSprings.smooth(ms(210)))
+        MotionLevel.FULL -> npProgress.animateTo(1f, MochiMotionTokens.Present.atSpeed(prefs.motionSpeed))
       }
     } else if (mounted) {
       when (motion) {
         MotionLevel.OFF -> npProgress.snapTo(0f)
-        MotionLevel.LITE -> npProgress.animateTo(0f, tween(ms(150), easing = FastOutLinearInEasing))
-        MotionLevel.FULL -> npProgress.animateTo(0f, tween(ms(320), easing = RetreatEase))
+        MotionLevel.LITE -> npProgress.animateTo(0f, MochiSprings.smooth(ms(160)))
+        MotionLevel.FULL -> npProgress.animateTo(0f, MochiMotionTokens.Settle.atSpeed(prefs.motionSpeed))
       }
       mounted = false
     }
@@ -979,7 +1019,7 @@ private fun NowPlayingOverlayHost(
       val density = LocalDensity.current
       val targetW = with(density) { endRect.width.toDp() }
       val targetH = with(density) { endRect.height.toDp() }
-      val coverShape = RoundedCornerShape(12.dp)
+      val coverShape = MochiRoundedRectangle(12.dp)
       Box(
         modifier = Modifier
           .zIndex(9f)
@@ -1022,7 +1062,7 @@ private fun NowPlayingOverlayHost(
 }
 
 @Composable
-private fun MiniPlayerBar(
+internal fun MiniPlayerBar(
   source: GlassSource?,
   spinAngleState: MutableFloatState,
   hideCoverForFlight: Boolean,
@@ -1087,10 +1127,11 @@ private fun MiniPlayerBar(
         liquidBar -> PlayerGlassElevation
         else -> 6.dp
       },
-      modifier = Modifier
-        .fillMaxWidth()
-        .clickable(onClick = onClick),
+      modifier = Modifier.fillMaxWidth(),
     ) {
+      // A clickable parent merges Mochi's icon labels into "expand". Keep the
+      // empty-area target behind the controls so each action retains its identity.
+      Box(Modifier.matchParentSize().clickable(onClickLabel = "展开播放页", onClick = onClick))
       Column(modifier = Modifier.fillMaxWidth()) {
         Row(
           modifier = Modifier
@@ -1127,14 +1168,13 @@ private fun MiniPlayerBar(
           }
           Spacer(Modifier.width(8.dp))
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
+            MochiBlurText(
               text = track.name,
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.SemiBold,
+              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            MochiBlurText(
               text = track.artistNames(),
               style = MaterialTheme.typography.bodySmall,
               color = if (liquidBar) MaterialTheme.colorScheme.onSurface.copy(alpha = .87f)
@@ -1143,20 +1183,23 @@ private fun MiniPlayerBar(
               overflow = TextOverflow.Ellipsis,
             )
           }
-          IconButton(onClick = onTogglePlayPause) {
+          MochiIconButton(onClick = onTogglePlayPause, modifier = Modifier.semantics(mergeDescendants = true) {},
+            style = MochiButtonStyle.Text) {
             if (isBuffering) {
               CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
             } else {
-              Icon(
+              MochiSymbol(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "暂停" else "播放",
               )
             }
           }
-          IconButton(onClick = onNext) {
+          MochiIconButton(onClick = onNext, modifier = Modifier.semantics(mergeDescendants = true) {},
+            style = MochiButtonStyle.Text) {
             Icon(Icons.Rounded.SkipNext, contentDescription = "下一首")
           }
-          IconButton(onClick = onOpenQueue) {
+          MochiIconButton(onClick = onOpenQueue, modifier = Modifier.semantics(mergeDescendants = true) {},
+            style = MochiButtonStyle.Text) {
             Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "待播清单")
           }
         }

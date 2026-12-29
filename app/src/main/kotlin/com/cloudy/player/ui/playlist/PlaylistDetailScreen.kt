@@ -16,8 +16,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiListBehavior
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.basic.MochiRefreshIndicator
+import ui.feice.mochi.basic.mochiRefreshHold
+import ui.feice.mochi.basic.rememberMochiRefreshState
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -482,7 +493,7 @@ private fun PlaylistDetailContent(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
-          IconButton(onClick = { if (!editBusy) showEditDialog = false }, modifier = Modifier.size(32.dp)) {
+          MochiIconButton(onClick = { if (!editBusy) showEditDialog = false }, size = 32.dp, style = MochiButtonStyle.Text) {
             Icon(Icons.Rounded.Close, contentDescription = "关闭", modifier = Modifier.size(18.dp))
           }
         }
@@ -512,9 +523,9 @@ private fun PlaylistDetailContent(
           horizontalArrangement = Arrangement.End,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          TextButton(enabled = !editBusy, onClick = { showEditDialog = false }) { Text("取消") }
+          MochiButton(onClick = { showEditDialog = false }, enabled = !editBusy, style = MochiButtonStyle.Text) { Text("取消") }
           Spacer(Modifier.width(6.dp))
-          Button(
+          MochiButton(
             enabled = !editBusy && editName.trim().isNotEmpty(),
             onClick = {
               val nextName = editName.trim()
@@ -608,10 +619,12 @@ private fun PlaylistDetailContent(
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
           )
-          IconButton(onClick = { showIntroDialog = false }, modifier = Modifier.size(32.dp)) {
+          MochiIconButton(onClick = { showIntroDialog = false }, size = 32.dp, style = MochiButtonStyle.Text) {
             Icon(Icons.Rounded.Close, contentDescription = "关闭", modifier = Modifier.size(18.dp))
           }
         }
+        val introScroll = rememberScrollState()
+        val introOverscroll = rememberCloudyOverscrollEffect()
         Text(
           text = detail.description,
           style = MaterialTheme.typography.bodyMedium,
@@ -619,7 +632,12 @@ private fun PlaylistDetailContent(
           lineHeight = 22.sp,
           modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .cloudyShortListBounce(introOverscroll, introScroll::canScrollAny)
+            .verticalScroll(
+              introScroll,
+              flingBehavior = MochiScrollDefaults.flingBehavior(),
+              overscrollEffect = introOverscroll,
+            ),
         )
       }
     }
@@ -631,23 +649,24 @@ private fun PlaylistDetailContent(
     topBar = {
       EdgeBar {
         Row(Modifier.fillMaxWidth().statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+          MochiIconButton(onClick = onBack, style = MochiButtonStyle.Text) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
           Text(if (styles != null) "风格推荐" else "歌单详情", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
           Spacer(Modifier.weight(1f))
           if (styles != null) {
-            TextButton({ styles.open = true }, Modifier.padding(end = 8.dp)) {
+            MochiButton({ styles.open = true }, Modifier.padding(end = 8.dp), style = MochiButtonStyle.Text) {
               Icon(Icons.Rounded.AutoFixHigh, null, Modifier.size(17.dp))
               Text("换风格", Modifier.padding(start = 5.dp))
             }
           }
           if (canEditMeta) {
-            IconButton(
+            MochiIconButton(
               onClick = {
                 editName = detail.name
                 editDesc = detail.description
                 editError = null
                 showEditDialog = true
               },
+              style = MochiButtonStyle.Text,
               modifier = Modifier.onGloballyPositioned { editAnchorRef.rect = it.boundsInWindow() },
             ) {
               Icon(Icons.Rounded.Edit, contentDescription = "编辑歌单信息")
@@ -802,40 +821,45 @@ private fun PlaylistDetailContent(
       }
       lastStyleResult = nextStyle
     }
-    PullToRefreshBox(
-      isRefreshing = isPullRefreshing,
-      onRefresh = {
-        if (isPullRefreshing) return@PullToRefreshBox
-        pendingRestore = false
-        isPullRefreshing = true
-        failure = false
-        scope.launch {
-          try {
-            if (styles != null) {
-              styles.refresh(true, api::dailyStyle)
-            } else {
-              val entry = multiSource.loadPlaylistDetail(playlistSummary, forceRefresh = true)
-              loaded = entry.playlistWithSongs
-              hasMore = entry.hasMore
-            }
-          } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-          } catch (_: Exception) {
-            catalog.toast("刷新歌单失败，请稍后重试")
-          } finally {
-            isPullRefreshing = false
-          }
+    val overscroll = rememberCloudyOverscrollEffect()
+    val fullMotion = !LocalGlassStyle.current.prefs.powerSaver &&
+      LocalGlassStyle.current.prefs.motionLevel == MotionLevel.FULL
+    val refreshState = rememberMochiRefreshState(overscroll = overscroll, listState = listState) {
+      if (isPullRefreshing) return@rememberMochiRefreshState
+      pendingRestore = false
+      isPullRefreshing = true
+      failure = false
+      try {
+        if (styles != null) {
+          styles.refresh(true, api::dailyStyle)
+        } else {
+          val entry = multiSource.loadPlaylistDetail(playlistSummary, forceRefresh = true)
+          loaded = entry.playlistWithSongs
+          hasMore = entry.hasMore
         }
-      },
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        catalog.toast("刷新歌单失败，请稍后重试")
+      } finally {
+        isPullRefreshing = false
+      }
+    }
+    Box(
       modifier = Modifier
         .fillMaxSize()
         .padding(top = inner.calculateTopPadding()),
     ) {
       LazyColumn(
         state = listState,
+        overscrollEffect = overscroll,
+        flingBehavior = MochiScrollDefaults.flingBehavior(),
         modifier = Modifier
           .fillMaxSize()
-          .fadePage(top = 0.dp, span = 14.dp),
+          .fadePage(top = 0.dp, span = 14.dp)
+          .mochiRefreshHold(refreshState)
+          .cloudyShortListBounce(overscroll, listState::canScrollAny)
+          .mochiListBehavior(listState, velocityBlur = fullMotion),
         contentPadding = PaddingValues(
           top = 10.dp,
           bottom = bottomInset + 20.dp,
@@ -893,7 +917,7 @@ private fun PlaylistDetailContent(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                   .size(if (wide) 148.dp else 104.dp)
-                  .clip(RoundedCornerShape(14.dp))
+                  .clip(MochiRoundedRectangle(14.dp))
                   .background(MaterialTheme.colorScheme.surfaceVariant),
               )
               Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -979,7 +1003,7 @@ private fun PlaylistDetailContent(
                 else -> "暂无可用曲目"
               },
             )
-            TextButton(onClick = { reload++ }) { Text("重新加载") }
+            MochiButton(onClick = { reload++ }, style = MochiButtonStyle.Tonal) { Text("重新加载") }
           }
         }
         else -> {
@@ -1106,6 +1130,10 @@ private fun PlaylistDetailContent(
         }
       }
       }
+      MochiRefreshIndicator(
+        state = refreshState,
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+      )
     }
   }
 }
@@ -1119,12 +1147,12 @@ private fun CommentsSheet(detail: Playlist, currentId: Long?, api: NeteaseApi, d
   ThreadSheet(api, thread, dismiss) {
     if (detail.id == 0L) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { index = (index - 1 + songs.size) % songs.size }) {
+        MochiIconButton(onClick = { index = (index - 1 + songs.size) % songs.size }, style = MochiButtonStyle.Text) {
           Icon(Icons.Rounded.ChevronLeft, "上一首评论")
         }
         Text(songs[index].name, Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 1,
           overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        IconButton(onClick = { index = (index + 1) % songs.size }) {
+        MochiIconButton(onClick = { index = (index + 1) % songs.size }, style = MochiButtonStyle.Text) {
           Icon(Icons.Rounded.ChevronRight, "下一首评论")
         }
       }
@@ -1162,8 +1190,16 @@ private fun CommentList(api: NeteaseApi, thread: String) {
     }.onFailure { failed = true }
     loading = false
   }
+  val commentListState = rememberLazyListState()
+  val commentOverscroll = rememberCloudyOverscrollEffect()
   LazyColumn(
-    Modifier.fillMaxWidth().fillMaxHeight(),
+    Modifier
+      .fillMaxWidth()
+      .fillMaxHeight()
+      .cloudyShortListBounce(commentOverscroll, commentListState::canScrollAny, allowPositive = false),
+    state = commentListState,
+    overscrollEffect = commentOverscroll,
+    flingBehavior = MochiScrollDefaults.flingBehavior(),
     contentPadding = PaddingValues(bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(13.dp),
   ) {
@@ -1179,8 +1215,8 @@ private fun CommentList(api: NeteaseApi, thread: String) {
       Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
         when {
           loading -> CircularProgressIndicator()
-          failed -> TextButton(onClick = { retry++ }) { Text("评论加载失败，点击重试") }
-          data.more -> TextButton(onClick = { offset = data.comments.size }) { Text("加载更多评论") }
+          failed -> MochiButton(onClick = { retry++ }, style = MochiButtonStyle.Text) { Text("评论加载失败，点击重试") }
+          data.more -> MochiButton(onClick = { offset = data.comments.size }, style = MochiButtonStyle.Text) { Text("加载更多评论") }
           data.total == 0 -> Text("还没有评论")
         }
       }

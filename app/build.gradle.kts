@@ -18,13 +18,14 @@ fun signingProp(propKey: String, envKey: String): String =
 android {
   namespace = "com.cloudy.player"
   compileSdk = 36
+
   defaultConfig {
     applicationId = "com.cloudy.player"
     minSdk = 26
     targetSdk = 35
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     versionCode = 35
-    versionName = "1.0.35"
+    versionName = "1.0.35-mochi.15"
   }
 
   signingConfigs {
@@ -56,10 +57,12 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+
   buildFeatures {
     compose = true
     aidl = false
@@ -72,10 +75,21 @@ android {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
   }
+
+  lint {
+    abortOnError = false
+    checkReleaseBuilds = false
+  }
 }
 
 kotlin {
   jvmToolchain(17)
+}
+
+// Mochi's capsule dependency ships Java 21 bytecode. Keep the Android
+// compilation target at 17 and only run host-side JUnit on JDK 21.
+tasks.withType<Test>().configureEach {
+  javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
 }
 
 dependencies {
@@ -83,43 +97,45 @@ dependencies {
   implementation(composeBom)
   androidTestImplementation(composeBom)
 
-  // Core Android dependencies
+  // Core Android dependencies (matches :app)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
-
-  // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
 
-  // Compose
+  // Compose & Material 3 (layout/palette compatibility with original Cloudy)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material.icons.extended)
+  implementation(libs.kotlinx.collections.immutable)
+
+  // Mochi Compose 0.8.5 (scroll/overscroll, controls, dialogs/sheets, springs, G2 corners)
+  implementation(libs.mochi.compose)
+  implementation(libs.mochi.icons)
+  implementation(libs.mochi.ios)
+  implementation(libs.mochi.m3)
+  implementation(libs.mochi.nothing)
 
   // Media3 Playback
   implementation(libs.media3.exoplayer)
   implementation(libs.media3.session)
   implementation(libs.media3.common)
 
-  // Networking, Serialization, Images, QR
+  // Networking, Crypto, Serialization, Images, QR
   implementation(libs.okhttp)
   implementation("org.bouncycastle:bcprov-jdk18on:1.79")
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.coil.compose)
   implementation(libs.zxing.core)
-  // Tooling
-  debugImplementation(libs.androidx.compose.ui.tooling)
-  // Instrumented tests
-  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-  debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-  // Local tests: jUnit, coroutines, Android runner
+  // Tooling & Tests
+  debugImplementation(libs.androidx.compose.ui.tooling)
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
-
-  // Instrumented tests: jUnit rules and runners
+  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)

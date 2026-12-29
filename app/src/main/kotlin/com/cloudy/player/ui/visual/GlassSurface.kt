@@ -5,6 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetDetent
+import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.mochiMaterial
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
+import ui.feice.mochi.effect.glass.LocalMochiGlassDark
+import ui.feice.mochi.effect.glass.MochiGlassSurface
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.geometry.Rect
@@ -101,7 +112,7 @@ internal fun GlassSurface(
   val dark = style.dark || darkGlass
   val clarity = style.prefs.glassClarity(style.dark)
   val bend = style.prefs.glassRefraction.coerceIn(0f, 1f)
-  val shape = RoundedCornerShape(corner)
+  val shape = MochiRoundedRectangle(corner)
   val liquid = kind == GlassKind.LIQUID
   val glass = kind != GlassKind.PLAIN
   val bar = place == GlassPlace.BAR
@@ -112,6 +123,32 @@ internal fun GlassSurface(
     menu -> if (dark) Color(0xFF202023) else Color(0xFFFAF9F8)
     dark -> Color(0xFF14161D)
     else -> Color(0xFFFCFCFF)
+  }
+  val backdrop = source?.mochi
+  if (glass && backdrop != null && style.prefs.mochiGlass && !style.prefs.powerSaver) {
+    val overlay = menu || place == GlassPlace.DIALOG
+    val material = remember(kind, overlay, tint) { kind.mochiMaterial(overlay)?.copy(fallback = tint) }
+    // The lens is a background sibling. Only its backing changes with the clarity
+    // slider, leaving the measured size, hit areas and foreground colors untouched.
+    val lift = if (seamless || elevation == 0.dp) 0.dp else if (bar) elevation else minOf(elevation, 8.dp)
+    // A dialog is a transparent Android window. Block the unfiltered window
+    // below it so only the lens sample can carry color through the menu.
+    Box(modifier.shadow(lift, shape, clip = false).clip(shape)
+      .then(if (overlay && source.hasText) Modifier.background(tint) else Modifier),
+      propagateMinConstraints = true) {
+      if (clarity > 0f) CompositionLocalProvider(LocalMochiGlassDark provides dark) {
+        MochiGlassSurface(
+          modifier = Modifier.matchParentSize(),
+          material = material, backdrop = backdrop, cornerRadius = if (corner >= 100.dp) null else corner,
+        ) {}
+      }
+      if (clarity < 1f) Box(Modifier.matchParentSize().background(tint.copy(alpha = (1f - clarity) * (1f - clarity))))
+      CompositionLocalProvider(LocalContentColor provides
+        if (place == GlassPlace.ANALYSIS) Color.White else MaterialTheme.colorScheme.onSurface) {
+        content()
+      }
+    }
+    return
   }
   val sample = glass && source != null && Build.VERSION.SDK_INT >= 31 && clarity > 0f
   // Clarity controls the backing only. The text, icons and hit targets remain opaque.
@@ -192,9 +229,8 @@ internal fun GlassSurface(
   }
 }
 
-// Keep every floating sheet inside the safe area and scroll its content instead
-// of letting long lists cover the whole activity. Only request capture while open.
-@OptIn(ExperimentalMaterial3Api::class)
+// Keep every floating sheet inside the safe area and use MochiSheet spring detents
+// instead of Material ModalBottomSheet. Only request window capture while open.
 @Composable
 internal fun FloatingGlassSheet(
   onDismiss: () -> Unit,
@@ -205,24 +241,30 @@ internal fun FloatingGlassSheet(
   DemandWindowGlass(style.kind(GlassPlace.MENU) != GlassKind.PLAIN)
   val scene = LocalWindowScene.current
   val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.84f
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    sheetMaxWidth = 520.dp,
-    dragHandle = null,
-    shape = RectangleShape,
-    scrimColor = Color.Black.copy(alpha = if (style.kind(GlassPlace.MENU) == GlassKind.PLAIN) 0.34f else 0.12f),
-    containerColor = Color.Transparent,
-    contentColor = MaterialTheme.colorScheme.onSurface,
+  val sheetState = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Large))
+  var openedOnce by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    sheetState.show()
+    openedOnce = true
+  }
+
+  MochiSheet(
+    state = sheetState,
+    onDismiss = {
+      if (openedOnce) onDismiss()
+    },
+    color = Color.Transparent,
+    grabber = false,
   ) {
     GlassSurface(
       Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)
-        .fillMaxWidth().heightIn(max = maxHeight).popIn().recordGlass(record),
-      place = GlassPlace.MENU, source = scene, corner = 21.dp, elevation = 12.dp,
+        .fillMaxWidth().heightIn(max = maxHeight).recordGlass(record),
+      place = GlassPlace.MENU, source = scene, corner = 24.dp, elevation = 12.dp,
     ) {
       Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 6.dp)
-          .size(34.dp, 4.dp).background(MaterialTheme.colorScheme.onSurface.copy(0.32f), RoundedCornerShape(2.dp)))
+          .size(34.dp, 4.dp).background(MaterialTheme.colorScheme.onSurface.copy(0.32f), MochiRoundedRectangle(2.dp)))
         content()
       }
     }
@@ -238,7 +280,19 @@ internal fun GlassMenu(expanded: Boolean, onDismissRequest: () -> Unit, content:
   Spacer(Modifier.size(0.dp).onGloballyPositioned { anchor = it.parentLayoutCoordinates?.boundsInWindow() })
   anchor?.let { bounds ->
     AnchoredGlassMenu(bounds, onDismissRequest, width = 218.dp) {
-      Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), content = content)
+      val menuScroll = rememberScrollState()
+      val menuOverscroll = rememberCloudyOverscrollEffect()
+      Column(
+        Modifier
+          .fillMaxWidth()
+          .cloudyShortListBounce(menuOverscroll, menuScroll::canScrollAny)
+          .verticalScroll(
+            menuScroll,
+            flingBehavior = MochiScrollDefaults.flingBehavior(),
+            overscrollEffect = menuOverscroll,
+          ),
+        content = content,
+      )
     }
   }
 }

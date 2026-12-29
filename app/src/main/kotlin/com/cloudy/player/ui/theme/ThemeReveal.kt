@@ -1,6 +1,7 @@
 package com.cloudy.player.ui.theme
 
 import androidx.compose.animation.core.Animatable
+import ui.feice.mochi.anim.MochiSprings
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -67,7 +68,10 @@ internal fun rememberThemeReveal(enabled: Boolean, motion: MotionLevel): ThemeRe
           progress.snapTo(0f)
           old = runCatching { layer.toImageBitmap() }.getOrNull()
           apply()
-          if (old != null) progress.animateTo(1f, tween(if (motion == MotionLevel.LITE) 180 else 460))
+          if (old != null) progress.animateTo(
+            1f,
+            if (motion == MotionLevel.LITE) tween(180) else MochiSprings.smooth(420),
+          )
         } finally {
           old = null
           busy = false

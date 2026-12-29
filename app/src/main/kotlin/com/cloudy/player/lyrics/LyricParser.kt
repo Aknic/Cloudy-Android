@@ -143,7 +143,7 @@ object LyricParser {
     if (lines.isEmpty()) return emptyList()
 
     if (translation.isNotBlank()) {
-      val trans = parseLrc(translation).filter { it.text.isNotBlank() }
+      val trans = parseLrc(translation).filter { isMeaningfulLyricText(it.text) }
       val used = BooleanArray(trans.size)
       for (k in trans.indices) {
         val best = nearestIndex(lines, trans[k].startMs)
@@ -171,7 +171,7 @@ object LyricParser {
 
     if (roman.isNotBlank()) {
       for (r in parseLrc(roman)) {
-        if (r.text.isBlank()) continue
+        if (!isMeaningfulLyricText(r.text)) continue
         val best = nearestIndex(lines, r.startMs)
         if (best >= 0 && lines[best].roman.isEmpty()) {
           lines[best] = lines[best].copy(roman = r.text)
@@ -181,6 +181,88 @@ object LyricParser {
 
     return lines
   }
+
+  /**
+   * Aligns translation and romaji from a cross-platform peer track onto [primary] lines
+   * without disturbing [primary]'s sync timestamps. Matches by normalized lyric text first
+   * (immune to intro duration differences) and falls back to timestamp proximity.
+   */
+  fun mergeSupplementaryLyrics(primary: List<LyricLine>, peer: List<LyricLine>): List<LyricLine> {
+    if (primary.isEmpty() || peer.isEmpty()) return primary
+    val needTrans = primary.any { it.translation.isBlank() } && peer.any { it.translation.isNotBlank() }
+    val needRoman = primary.any { it.roman.isBlank() } && peer.any { it.roman.isNotBlank() }
+    if (!needTrans && !needRoman) return primary
+
+    val usedPeer = BooleanArray(peer.size)
+    val peerByNorm = peer.withIndex().groupBy { normalizeForMatch(it.value.text) }
+    val matchedPeer = arrayOfNulls<LyricLine>(primary.size)
+
+    // Pass 1: exact normalized lyric text match (immune to intro duration offset)
+    for (i in primary.indices) {
+      val norm = normalizeForMatch(primary[i].text)
+      if (norm.length < 2) continue
+      val hit = peerByNorm[norm]
+        ?.filter { !usedPeer[it.index] }
+        ?.minByOrNull { abs(it.value.startMs - primary[i].startMs) }
+      if (hit != null) {
+        usedPeer[hit.index] = true
+        matchedPeer[i] = hit.value
+      }
+    }
+
+    // Pass 2: tight timestamp fallback for unclaimed lines (minor punctuation/kanji differences)
+    for (i in primary.indices) {
+      if (matchedPeer[i] != null) continue
+      var bestIdx = -1
+      var bestGap = 800L
+      for (j in peer.indices) {
+        if (usedPeer[j]) continue
+        val gap = abs(peer[j].startMs - primary[i].startMs)
+        if (gap < bestGap) {
+          bestGap = gap
+          bestIdx = j
+        }
+      }
+      if (bestIdx >= 0) {
+        usedPeer[bestIdx] = true
+        matchedPeer[i] = peer[bestIdx]
+      }
+    }
+
+    return primary.mapIndexed { i, line ->
+      val matched = matchedPeer[i] ?: return@mapIndexed line
+      line.copy(
+        translation = if (needTrans && line.translation.isBlank()) matched.translation else line.translation,
+        roman = if (needRoman && line.roman.isBlank()) matched.roman else line.roman,
+      )
+    }
+  }
+
+  /**
+   * Guarantees Japanese lyric lines always have readable Romaji available when the user
+   * enables Romaji display, even when no server provided `romalrc` / `roma`.
+   */
+  fun enrichJapaneseRomaji(lines: List<LyricLine>): List<LyricLine> {
+    if (lines.isEmpty()) return lines
+    val hasAnyJapanese = lines.any { JapaneseRomaji.containsJapaneseKana(it.text) }
+    if (!hasAnyJapanese) return lines
+    return lines.map { line ->
+      if (line.roman.isBlank() && JapaneseRomaji.containsJapaneseKana(line.text)) {
+        val generated = JapaneseRomaji.toRomaji(line.text)
+        if (generated.isNotBlank()) line.copy(roman = generated) else line
+      } else {
+        line
+      }
+    }
+  }
+
+  private fun isMeaningfulLyricText(raw: String): Boolean {
+    val trimmed = raw.trim()
+    return trimmed.isNotEmpty() && trimmed != "//" && trimmed != "/"
+  }
+
+  private fun normalizeForMatch(raw: String): String =
+    raw.lowercase().filter { it.isLetterOrDigit() || JapaneseRomaji.containsJapaneseKana(it.toString()) }
 
   fun activeIndex(lines: List<LyricLine>, posMs: Long): Int {
     if (lines.isEmpty()) return -1

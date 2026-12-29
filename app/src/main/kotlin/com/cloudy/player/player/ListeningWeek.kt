@@ -23,9 +23,10 @@ internal fun splitHours(end: java.time.ZonedDateTime, duration: Long, emit: (Loc
 }
 
 internal class ListeningWeek(context: Context) {
-  private val db = object : android.database.sqlite.SQLiteOpenHelper(context,"listening.db",null,1) {
+  private val db = object : android.database.sqlite.SQLiteOpenHelper(context, "listening.db", null, 2) {
     override fun onCreate(db: android.database.sqlite.SQLiteDatabase) {
       db.execSQL("CREATE TABLE listens(day TEXT,h INTEGER,k TEXT,ms INTEGER,n INTEGER,song TEXT,PRIMARY KEY(day,h,k))")
+      db.execSQL("CREATE TABLE IF NOT EXISTS recent_plays(k TEXT PRIMARY KEY,song TEXT,played_at INTEGER)")
       val old = context.getSharedPreferences("listening_week", Context.MODE_PRIVATE)
       val start = old.getString("week",null)?.let { LocalDate.parse(it) } ?: return
       for (i in 0..6) {
@@ -33,7 +34,11 @@ internal class ListeningWeek(context: Context) {
         if (duration > 0) db.execSQL("INSERT INTO listens VALUES(?,-1,'',?,0,NULL)",arrayOf<Any>(start.plusDays(i.toLong()).toString(),duration))
       }
     }
-    override fun onUpgrade(db: android.database.sqlite.SQLiteDatabase, oldVersion:Int, newVersion:Int) = Unit
+    override fun onUpgrade(db: android.database.sqlite.SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+      if (oldVersion < 2) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS recent_plays(k TEXT PRIMARY KEY,song TEXT,played_at INTEGER)")
+      }
+    }
   }
   private val worker = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)
   private val scope = kotlinx.coroutines.CoroutineScope(worker + kotlinx.coroutines.SupervisorJob())
@@ -58,6 +63,21 @@ internal class ListeningWeek(context: Context) {
     update(false)
     track = next
     first = true
+    val playedAt = System.currentTimeMillis()
+    scope.launch {
+      runCatching {
+        val key = next.trackKey
+        val json = Json.encodeToString(Track.serializer(), next)
+        val sql = db.writableDatabase
+        sql.execSQL(
+          "INSERT OR REPLACE INTO recent_plays(k,song,played_at) VALUES(?,?,?)",
+          arrayOf<Any>(key, json, playedAt),
+        )
+        sql.execSQL(
+          "DELETE FROM recent_plays WHERE k NOT IN (SELECT k FROM recent_plays ORDER BY played_at DESC LIMIT 200)",
+        )
+      }
+    }
   }
 
   fun update(playing: Boolean) {
@@ -97,5 +117,34 @@ internal class ListeningWeek(context: Context) {
         c.getString(4)?.let { runCatching { Json.decodeFromString(Track.serializer(),it) }.getOrNull() }))
     }
     result
+  }
+
+  suspend fun recentTracks(limit: Int = 80): List<Track> = kotlinx.coroutines.withContext(worker) {
+    val out = LinkedHashMap<String, Track>()
+    runCatching {
+      db.readableDatabase.rawQuery(
+        "SELECT k,song FROM recent_plays ORDER BY played_at DESC LIMIT ?",
+        arrayOf(limit.toString()),
+      ).use { c ->
+        while (c.moveToNext()) {
+          val track = c.getString(1)?.let { runCatching { Json.decodeFromString(Track.serializer(), it) }.getOrNull() }
+          if (track != null) out.putIfAbsent(track.trackKey, track)
+        }
+      }
+    }
+    if (out.size < limit) {
+      runCatching {
+        db.readableDatabase.rawQuery(
+          "SELECT song FROM listens WHERE song IS NOT NULL ORDER BY day DESC, h DESC LIMIT ?",
+          arrayOf((limit * 2).toString()),
+        ).use { c ->
+          while (c.moveToNext() && out.size < limit) {
+            val track = c.getString(0)?.let { runCatching { Json.decodeFromString(Track.serializer(), it) }.getOrNull() }
+            if (track != null) out.putIfAbsent(track.trackKey, track)
+          }
+        }
+      }
+    }
+    out.values.toList()
   }
 }

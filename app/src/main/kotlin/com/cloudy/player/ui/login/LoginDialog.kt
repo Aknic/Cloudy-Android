@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import com.cloudy.player.data.qq.QqVerificationRequired
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import com.cloudy.player.ui.mochi.canScrollAny
+import com.cloudy.player.ui.mochi.cloudyShortListBounce
+import com.cloudy.player.ui.mochi.rememberCloudyOverscrollEffect
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -78,11 +82,19 @@ import com.cloudy.player.data.qq.QqLoginProtocol
 import com.cloudy.player.data.qq.QqMusicApi
 import com.cloudy.player.data.qq.QqSmsRateLimitedException
 import com.cloudy.player.ui.visual.CloudyGrowDialog
-import com.cloudy.player.ui.visual.CompactTabs
 import com.cloudy.player.ui.visual.GlassPlace
 import com.cloudy.player.ui.visual.GlassSurface
 import com.cloudy.player.ui.visual.LocalWindowScene
+import com.cloudy.player.ui.visual.SingleChoiceChips
+import kotlinx.collections.immutable.toImmutableList
+import ui.feice.mochi.basic.MochiTabBarDefaults
+import ui.feice.mochi.basic.MochiTabRow
 import com.cloudy.player.ui.visual.generateQrBitmap
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.effect.overscroll.MochiScrollDefaults
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -451,10 +463,13 @@ fun LoginDialog(
         .fillMaxWidth(0.92f)
         .padding(vertical = 16.dp),
     ) {
+      val loginScroll = rememberScrollState()
+      val loginOverscroll = rememberCloudyOverscrollEffect()
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
+          .cloudyShortListBounce(loginOverscroll, loginScroll::canScrollAny)
+          .verticalScroll(loginScroll, flingBehavior = MochiScrollDefaults.flingBehavior(), overscrollEffect = loginOverscroll)
           .padding(20.dp),
       ) {
         Row(
@@ -490,32 +505,45 @@ fun LoginDialog(
               )
             }
           }
-          IconButton(onClick = onDismiss) {
+          MochiIconButton(onClick = onDismiss, style = MochiButtonStyle.Text) {
             Icon(Icons.Rounded.Close, contentDescription = "关闭")
           }
         }
 
         if (available.size > 1 && (qqApi != null || bilibiliApi != null)) {
-          Spacer(Modifier.height(10.dp))
-          CompactTabs(
-            labels = available.map { it.shortName },
-            selected = available.indexOf(platform).coerceAtLeast(0),
-            modifier = Modifier.fillMaxWidth(),
-            place = GlassPlace.DIALOG,
-          ) { idx ->
-            platform = available[idx]
+          Spacer(Modifier.height(8.dp))
+          val platformTabs = remember(available) {
+            available.map { it.shortName }.toImmutableList()
           }
+          val activePlatformIdx = available.indexOf(platform).coerceAtLeast(0)
+          val brandColor by animateColorAsState(
+            targetValue = Color(platform.brandColor),
+            label = "loginPlatformBrand",
+          )
+          MochiTabRow(
+            tabs = platformTabs,
+            selectedIndex = activePlatformIdx,
+            onSelect = { idx -> platform = available[idx] },
+            modifier = Modifier.fillMaxWidth(),
+            scrollable = false,
+            colors = MochiTabBarDefaults.colors(
+              container = Color.Transparent,
+              selectedContent = brandColor,
+              content = MaterialTheme.colorScheme.onSurfaceVariant,
+              indicator = brandColor,
+            ),
+          )
         }
 
         Spacer(Modifier.height(10.dp))
 
         when (platform) {
           MusicPlatform.NETEASE -> {
-            CompactTabs(
+            SingleChoiceChips(
               labels = ncmTabs.map { it.label },
               selected = ncmTabs.indexOf(ncmTab),
               modifier = Modifier.fillMaxWidth(),
-              place = GlassPlace.DIALOG,
+              spacing = 8.dp,
             ) { index ->
               val tab = ncmTabs[index]
               if (tab == UnifiedLoginTab.PASSWORD && accountInput.isBlank() && phoneInput.isNotBlank()) {
@@ -575,8 +603,9 @@ fun LoginDialog(
                       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                       modifier = Modifier.weight(1f),
                     )
-                    FilledTonalButton(
+                    MochiButton(
                       enabled = !smsSending && smsCountdown == 0 && phoneInput.length >= 5,
+                      style = MochiButtonStyle.Tonal,
                       contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                       onClick = {
                         scope.launch {
@@ -607,7 +636,7 @@ fun LoginDialog(
                   smsInfo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                   smsError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 
-                  Button(
+                  MochiButton(
                     enabled = !smsBusy && phoneInput.length >= 5 && captchaInput.length >= 4,
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     onClick = {
@@ -694,7 +723,7 @@ fun LoginDialog(
                   )
                   passwordError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 
-                  Button(
+                  MochiButton(
                     enabled = !passwordBusy && accountInput.isNotBlank() && passwordInput.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     onClick = {
@@ -725,11 +754,11 @@ fun LoginDialog(
           }
 
           MusicPlatform.QQ -> {
-            CompactTabs(
+            SingleChoiceChips(
               labels = qqTabs.map { it.label },
               selected = qqTabs.indexOf(qqTab),
               modifier = Modifier.fillMaxWidth(),
-              place = GlassPlace.DIALOG,
+              spacing = 8.dp,
             ) { idx -> qqTab = qqTabs[idx] }
 
             Spacer(Modifier.height(14.dp))
@@ -949,8 +978,9 @@ fun LoginDialog(
                     label = { Text("短信验证码") },
                     modifier = Modifier.fillMaxWidth().focusRequester(otpFocusRequester),
                     trailingIcon = {
-                      TextButton(
+                      MochiButton(
                         enabled = valid && !busy && qqCooldown == 0 && qqApi != null,
+                        style = MochiButtonStyle.Text,
                         onClick = { sendQqSms(fromSecurity = false, auto = false) },
                       ) { Text(if (qqCooldown > 0) "${qqCooldown}s" else "获取验证码") }
                     },
@@ -962,7 +992,7 @@ fun LoginDialog(
                       color = if (noticeIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
-                  Button(
+                  MochiButton(
                     enabled = valid && qqOtp.length >= 4 && !busy && qqApi != null,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { submitQqSmsLogin(fromSecurity = false, auto = false) },
@@ -991,7 +1021,7 @@ fun LoginDialog(
                   qqWebError?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                   }
-                  Button(
+                  MochiButton(
                     enabled = !qqWebBusy,
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     onClick = {
@@ -1012,12 +1042,11 @@ fun LoginDialog(
 
               UnifiedLoginTab.QR -> {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                  CompactTabs(
+                  SingleChoiceChips(
                     labels = listOf("QQ 扫码", "微信扫码"),
                     selected = if (qqUseWeChat) 1 else 0,
                     modifier = Modifier.fillMaxWidth(),
-                    place = GlassPlace.DIALOG,
-                    inset = true,
+                    spacing = 8.dp,
                   ) { idx -> qqUseWeChat = idx == 1 }
                   QrLoginBlock(qqQrBitmap, qqQrStatus) { qqQrRefresh++ }
                 }
@@ -1026,11 +1055,11 @@ fun LoginDialog(
           }
 
           MusicPlatform.BILIBILI -> {
-            CompactTabs(
+            SingleChoiceChips(
               labels = UnifiedLoginTab.entries.map { it.label },
               selected = biliTab.ordinal,
               modifier = Modifier.fillMaxWidth(),
-              place = GlassPlace.DIALOG,
+              spacing = 8.dp,
             ) { idx ->
               val next = UnifiedLoginTab.entries[idx]
               if (next == UnifiedLoginTab.PASSWORD && biliUsername.isBlank() && biliPhone.isNotBlank()) {
@@ -1058,9 +1087,10 @@ fun LoginDialog(
                     copyToClipboard(context, "B站授权链接", biliQrUrl, "已复制授权链接，可在 B 站内打开")
                   },
                 )
-                TextButton(
+                MochiButton(
                   onClick = { webLoginSpec = Triple(MusicPlatform.BILIBILI, WebLoginMode.BILI_MOBILE_WEB, "") },
                   modifier = Modifier.align(Alignment.End),
+                  style = MochiButtonStyle.Text,
                 ) {
                   Text("打开移动网页安全登录")
                 }
@@ -1113,11 +1143,12 @@ fun LoginDialog(
                       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                       modifier = Modifier.weight(1f),
                     )
-                    FilledTonalButton(
+                    MochiButton(
                       enabled = !biliSmsSending && biliSmsCountdown == 0 && biliPhone.length >= 5,
+                      style = MochiButtonStyle.Tonal,
                       contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                       onClick = {
-                        val bApi = bilibiliApi ?: return@FilledTonalButton
+                        val bApi = bilibiliApi ?: return@MochiButton
                         scope.launch {
                           biliSmsSending = true
                           biliSmsError = null
@@ -1158,11 +1189,11 @@ fun LoginDialog(
                   biliSmsInfo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                   biliSmsError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 
-                  Button(
+                  MochiButton(
                     enabled = !biliSmsBusy && biliPhone.length >= 5 && biliSmsCode.length >= 4 && biliCaptchaKey.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     onClick = {
-                      val bApi = bilibiliApi ?: return@Button
+                      val bApi = bilibiliApi ?: return@MochiButton
                       scope.launch {
                         biliSmsBusy = true
                         biliSmsError = null
@@ -1218,11 +1249,11 @@ fun LoginDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                   biliPasswordError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                  Button(
+                  MochiButton(
                     enabled = !biliPasswordBusy && biliUsername.isNotBlank() && biliPassword.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     onClick = {
-                      val bApi = bilibiliApi ?: return@Button
+                      val bApi = bilibiliApi ?: return@MochiButton
                       scope.launch {
                         biliPasswordBusy = true
                         biliPasswordError = null
@@ -1282,7 +1313,7 @@ private fun AppAuthLaunchBlock(
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Button(
+    MochiButton(
       enabled = ready,
       onClick = onLaunch,
       modifier = Modifier.fillMaxWidth().height(46.dp),
@@ -1295,16 +1326,18 @@ private fun AppAuthLaunchBlock(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      OutlinedButton(
+      MochiButton(
         onClick = onRefresh,
         modifier = Modifier.weight(1f),
+        style = MochiButtonStyle.Outlined,
       ) {
         Text("刷新授权")
       }
-      OutlinedButton(
+      MochiButton(
         enabled = ready,
         onClick = onCopy,
         modifier = Modifier.weight(1f),
+        style = MochiButtonStyle.Outlined,
       ) {
         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
@@ -1328,7 +1361,7 @@ private fun QrLoginBlock(
     Box(
       modifier = Modifier
         .size(196.dp)
-        .clip(RoundedCornerShape(14.dp))
+        .clip(MochiRoundedRectangle(14.dp))
         .background(Color.White)
         .padding(8.dp),
       contentAlignment = Alignment.Center,
@@ -1344,7 +1377,7 @@ private fun QrLoginBlock(
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    TextButton(onClick = onRefresh) {
+    MochiButton(onClick = onRefresh, style = MochiButtonStyle.Text) {
       Text("刷新二维码")
     }
   }
