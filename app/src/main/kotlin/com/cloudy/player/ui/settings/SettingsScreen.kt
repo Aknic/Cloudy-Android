@@ -70,6 +70,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import coil.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.material3.FilledTonalButton
 import com.cloudy.player.data.bilibili.BilibiliMusicApi
 import com.cloudy.player.data.multi.MultiAccountStore
 import com.cloudy.player.data.netease.MusicPlatform
@@ -159,6 +162,9 @@ fun SettingsScreen(
   var activeTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, settingsTabs.lastIndex)) }
   var fontImportHint by remember { mutableStateOf<String?>(null) }
   var bgImportHint by remember { mutableStateOf<String?>(null) }
+  var showProtectionDialog by remember { mutableStateOf(false) }
+  var protectionAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+  var protectionRefreshTick by remember { mutableIntStateOf(0) }
 
   val bgImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) {
@@ -740,6 +746,77 @@ fun SettingsScreen(
                 )
               }
             }
+
+            item {
+              val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+              androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                  if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) protectionRefreshTick++
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+              }
+              val protectionStatus = remember(context, protectionRefreshTick) {
+                com.cloudy.player.player.inspectBackgroundProtection(context)
+              }
+              val protectionRef = remember { com.cloudy.player.ui.visual.BoundsRef() }
+              SettingsGroupCard(title = "后台播放与外部设备") {
+                ToggleRow(
+                  title = "蓝牙及线控设备控制",
+                  subtitle = "允许蓝牙耳机与线控进行播放/暂停及切歌（线控单击播停、双击下一首、三击上一首）",
+                  checked = prefs.externalMediaControl,
+                  onCheckedChange = { on -> sessionStore.updatePreferences { it.copy(externalMediaControl = on) } },
+                )
+                HorizontalDivider()
+                ToggleRow(
+                  title = "允许与其他应用同时播放",
+                  subtitle = "开启后不再因其他应用抢占音频焦点而自动暂停，可与游戏、视频或导航同时播放",
+                  checked = prefs.allowSimultaneousPlayback,
+                  onCheckedChange = { on -> sessionStore.updatePreferences { it.copy(allowSimultaneousPlayback = on) } },
+                )
+                HorizontalDivider()
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { protectionRef.rect = it.boundsInWindow() }
+                    .clickable {
+                      protectionAnchor = protectionRef.rect
+                      showProtectionDialog = true
+                    }
+                    .padding(vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                      text = "后台播放保护配置",
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                      text = "核心系统项已就绪 ${protectionStatus.readyCoreCount}/3 · 忽略电池优化、启动管理、休眠联网与任务加锁",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  FilledTonalButton(
+                    onClick = {
+                      protectionAnchor = protectionRef.rect
+                      showProtectionDialog = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                  ) {
+                    Text("去配置")
+                  }
+                }
+                HorizontalDivider()
+                Text(
+                  text = "播放记忆已开启：关闭应用后自动保留当前播放列表、歌曲、播放模式与精确进度，下次打开可直接续播。",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
           }
 
           2 -> {
@@ -1040,6 +1117,15 @@ fun SettingsScreen(
       }
     }
   }
+
+  BackgroundProtectionDialog(
+    visible = showProtectionDialog,
+    anchorBounds = protectionAnchor,
+    onDismiss = {
+      showProtectionDialog = false
+      protectionRefreshTick++
+    },
+  )
 }
 
 @Composable

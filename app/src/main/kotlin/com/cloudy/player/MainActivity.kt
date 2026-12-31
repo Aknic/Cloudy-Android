@@ -15,4 +15,9 @@ class MainActivity : ComponentActivity() {
       CloudyApp(app = app)
     }
   }
+
+  override fun onStop() {
+    super.onStop()
+    (application as? CloudyApplication)?.playerController?.persistPlaybackSnapshotSync()
+  }
 }

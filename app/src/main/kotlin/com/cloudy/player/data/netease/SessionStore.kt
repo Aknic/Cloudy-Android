@@ -93,6 +93,8 @@ data class AppPreferences(
   val songCacheMb: Int = 1024,
   val hiddenAlbumSongs: Set<Long> = emptySet(),
   val audioQuality: AudioQuality = AudioQuality.EXHIGH,
+  val externalMediaControl: Boolean = true,
+  val allowSimultaneousPlayback: Boolean = false,
 ) {
   fun normalizedDeckOrder(): List<DeckPageId> =
     CustomizationOrder.normalize(deckOrder, DeckPageId.entries)
