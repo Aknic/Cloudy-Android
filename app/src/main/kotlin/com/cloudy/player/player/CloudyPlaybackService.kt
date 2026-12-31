@@ -7,12 +7,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -26,6 +29,7 @@ import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
 import androidx.media3.session.SessionResult
 import com.cloudy.player.CloudyApplication
 import com.cloudy.player.MainActivity
@@ -35,8 +39,10 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -48,6 +54,8 @@ class CloudyPlaybackService : MediaSessionService() {
   private val playerController get() = cloudyApp.playerController
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private var mediaSession: MediaSession? = null
+  private var headsetClickCount = 0
+  private var headsetClickJob: Job? = null
 
   private fun buildCustomButtons(liked: Boolean, playMode: PlayMode): ImmutableList<CommandButton> {
     val likeButton = CommandButton.Builder(
@@ -112,9 +120,10 @@ class CloudyPlaybackService : MediaSessionService() {
     mediaNotification: MediaNotification,
   ): MediaNotification {
     val player = session.player
-    val activePlayback = player.playWhenReady &&
+    val activePlayback = (player.playWhenReady &&
       player.playbackState != Player.STATE_ENDED &&
-      player.playbackState != Player.STATE_IDLE
+      player.playbackState != Player.STATE_IDLE) ||
+      playerController.isTransitioning
     val upgraded = runCatching {
       Notification.Builder.recoverBuilder(this, mediaNotification.notification)
         .setCategory(Notification.CATEGORY_TRANSPORT)
@@ -162,16 +171,29 @@ class CloudyPlaybackService : MediaSessionService() {
       }
     }
 
+    val loadControl = DefaultLoadControl.Builder()
+      .setBufferDurationsMs(
+        /* minBufferMs = */ 20_000,
+        /* maxBufferMs = */ 60_000,
+        /* bufferForPlaybackMs = */ 1_500,
+        /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+      )
+      .build()
+
+    val initialAllowSimultaneous = cloudyApp.sessionStore.preferences.value.allowSimultaneousPlayback
     val exoPlayer = ExoPlayer.Builder(this, renderers)
       .setMediaSourceFactory(DefaultMediaSourceFactory(cloudyApp.musicStorage.sources()))
-      .setAudioAttributes(audioAttributes, true)
+      .setLoadControl(loadControl)
+      .setAudioAttributes(audioAttributes, !initialAllowSimultaneous)
       .setHandleAudioBecomingNoisy(true)
+      .setWakeMode(C.WAKE_MODE_NETWORK)
       .build()
 
     outputs.attach(exoPlayer)
 
     // Wrap ExoPlayer so system media notification, lock screen, and Bluetooth controls
-    // ALWAYS expose Previous & Next and route them through PlayerController's queue.
+    // ALWAYS expose Previous & Next and route them through PlayerController's queue,
+    // and seamlessly resume a restored track on cold start when Play is pressed.
     val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
       override fun getAvailableCommands(): Player.Commands =
         super.getAvailableCommands().buildUpon()
@@ -191,6 +213,22 @@ class CloudyPlaybackService : MediaSessionService() {
 
       override fun hasPreviousMediaItem(): Boolean = playerController.state.value.queue.isNotEmpty()
       override fun hasNextMediaItem(): Boolean = playerController.state.value.queue.isNotEmpty()
+
+      override fun play() {
+        if (mediaItemCount == 0 && playerController.hasRestoredTrack()) {
+          playerController.resumeRestoredOrPlay()
+        } else {
+          super.play()
+        }
+      }
+
+      override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (playWhenReady && mediaItemCount == 0 && playerController.hasRestoredTrack()) {
+          playerController.resumeRestoredOrPlay()
+        } else {
+          super.setPlayWhenReady(playWhenReady)
+        }
+      }
 
       override fun seekToPrevious() {
         playerController.playPrevious()
@@ -223,21 +261,93 @@ class CloudyPlaybackService : MediaSessionService() {
       putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
     }
 
+    val defaultSessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+      .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+      .add(SessionCommand(ACTION_CYCLE_PLAY_MODE, Bundle.EMPTY))
+      .build()
+
     val callback = object : MediaSession.Callback {
       override fun onConnect(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
       ): MediaSession.ConnectionResult {
-        val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-          .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
-          .add(SessionCommand(ACTION_CYCLE_PLAY_MODE, Bundle.EMPTY))
-          .build()
+        val externalEnabled = cloudyApp.sessionStore.preferences.value.externalMediaControl
+        if (!externalEnabled && isExternalHardwareController(controller.packageName)) {
+          return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            .setAvailableSessionCommands(SessionCommands.EMPTY)
+            .setAvailablePlayerCommands(Player.Commands.EMPTY)
+            .build()
+        }
         val buttons = currentCustomButtons()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-          .setAvailableSessionCommands(sessionCommands)
+          .setAvailableSessionCommands(defaultSessionCommands)
           .setMediaButtonPreferences(buttons)
           .setSessionExtras(sessionExtras)
           .build()
+      }
+
+      override fun onMediaButtonEvent(
+        session: MediaSession,
+        controllerInfo: MediaSession.ControllerInfo,
+        intent: Intent,
+      ): Boolean {
+        val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+          ?: return super.onMediaButtonEvent(session, controllerInfo, intent)
+        val action = classifyMediaKeyCode(event.keyCode)
+        if (action == MediaKeyAction.NONE) {
+          return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+        if (!cloudyApp.sessionStore.preferences.value.externalMediaControl) {
+          // Consume hardware Bluetooth/wired media keys when external control is disabled.
+          return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        if (event.repeatCount > 0) return true
+
+        when (action) {
+          MediaKeyAction.NEXT -> {
+            headsetClickJob?.cancel()
+            headsetClickCount = 0
+            playerController.playNext()
+          }
+          MediaKeyAction.PREVIOUS -> {
+            headsetClickJob?.cancel()
+            headsetClickCount = 0
+            playerController.playPrevious()
+          }
+          MediaKeyAction.PLAY -> {
+            headsetClickJob?.cancel()
+            headsetClickCount = 0
+            if (playerController.hasRestoredTrack()) playerController.resumeRestoredOrPlay()
+            else session.player.play()
+          }
+          MediaKeyAction.PAUSE -> {
+            headsetClickJob?.cancel()
+            headsetClickCount = 0
+            session.player.pause()
+          }
+          MediaKeyAction.HEADSET_TOGGLE -> {
+            headsetClickCount++
+            headsetClickJob?.cancel()
+            if (headsetClickCount >= 3) {
+              headsetClickCount = 0
+              playerController.playPrevious()
+            } else {
+              val clicks = headsetClickCount
+              headsetClickJob = serviceScope.launch {
+                delay(HEADSET_MULTI_CLICK_WINDOW_MS)
+                headsetClickCount = 0
+                when (resolveHeadsetClickAction(clicks)) {
+                  HeadsetMultiClickAction.TOGGLE_PLAY_PAUSE -> playerController.togglePlayPause()
+                  HeadsetMultiClickAction.NEXT -> playerController.playNext()
+                  HeadsetMultiClickAction.PREVIOUS -> playerController.playPrevious()
+                }
+              }
+            }
+          }
+          MediaKeyAction.NONE -> return false
+        }
+        return true
       }
 
       override fun onCustomCommand(
@@ -348,18 +458,53 @@ class CloudyPlaybackService : MediaSessionService() {
           mediaSession?.setMediaButtonPreferences(buildCustomButtons(liked, mode))
         }
     }
+
+    // Dynamically update ExoPlayer AudioFocus handling when "允许与其他应用同时播放" toggles.
+    serviceScope.launch {
+      cloudyApp.sessionStore.preferences
+        .map { it.allowSimultaneousPlayback }
+        .distinctUntilChanged()
+        .collect { allowSimultaneous ->
+          exoPlayer.setAudioAttributes(audioAttributes, !allowSimultaneous)
+        }
+    }
+
+    // Dynamically update already-connected Bluetooth / AVRCP controllers when external control toggles.
+    serviceScope.launch {
+      cloudyApp.sessionStore.preferences
+        .map { it.externalMediaControl }
+        .distinctUntilChanged()
+        .collect { enabled ->
+          val session = mediaSession ?: return@collect
+          if (!enabled) {
+            headsetClickJob?.cancel()
+            headsetClickCount = 0
+          }
+          val playerCmds = if (enabled) sessionPlayer.availableCommands else Player.Commands.EMPTY
+          val sessionCmds = if (enabled) defaultSessionCommands else SessionCommands.EMPTY
+          session.connectedControllers
+            .filter { isExternalHardwareController(it.packageName) }
+            .forEach { ctrl ->
+              runCatching { session.setAvailableCommands(ctrl, sessionCmds, playerCmds) }
+            }
+        }
+    }
   }
 
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
   override fun onTaskRemoved(rootIntent: Intent?) {
+    playerController.persistPlaybackSnapshotSync()
     val player = mediaSession?.player
-    if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+    val keepAlive = playerController.isTransitioning ||
+      (player != null && player.playWhenReady && player.mediaItemCount > 0)
+    if (!keepAlive) {
       stopSelf()
     }
   }
 
   override fun onDestroy() {
+    playerController.persistPlaybackSnapshotSync()
     serviceScope.cancel()
     playerController.reports.finish()
     outputs.detach()
@@ -374,6 +519,7 @@ class CloudyPlaybackService : MediaSessionService() {
   companion object {
     const val PLAYBACK_CHANNEL_ID = "cloudy_media_playback_v2"
     private const val PLAYBACK_NOTIFICATION_ID = 1001
+    private const val HEADSET_MULTI_CLICK_WINDOW_MS = 420L
     const val ACTION_TOGGLE_LIKE = "com.cloudy.player.action.TOGGLE_LIKE"
     const val ACTION_CYCLE_PLAY_MODE = "com.cloudy.player.action.CYCLE_PLAY_MODE"
   }

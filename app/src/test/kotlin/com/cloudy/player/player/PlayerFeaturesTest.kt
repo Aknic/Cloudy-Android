@@ -121,4 +121,110 @@ class PlayerFeaturesTest {
     assertEquals("剩余 15 分钟", formatSleepTimerStatus(15, 1_000L + 15 * 60_000L, 1_000L))
     assertEquals("剩余 45 秒", formatSleepTimerStatus(15, 1_000L + 45_000L, 1_000L))
   }
+
+  @Test fun nativeRepeatAndNextTrackResolutionHandleAllModes() {
+    val q3 = List(3) { Track(id = (it + 1).toLong(), name = "song $it") }
+    val repeatAllEnd = PlaybackUiState(queue = q3, currentIndex = 2, currentTrack = q3[2], playMode = PlayMode.REPEAT_ALL)
+    assertFalse(shouldUseNativeRepeatOne(repeatAllEnd))
+    assertEquals(0, resolveNextTrackIndex(repeatAllEnd, fromAutoEnd = true))
+
+    val orderEnd = repeatAllEnd.copy(playMode = PlayMode.ORDER)
+    assertNull(resolveNextTrackIndex(orderEnd, fromAutoEnd = true))
+    assertEquals(0, resolveNextTrackIndex(orderEnd, fromAutoEnd = false))
+
+    val repeatOne = repeatAllEnd.copy(playMode = PlayMode.REPEAT_ONE)
+    assertTrue(shouldUseNativeRepeatOne(repeatOne))
+    assertEquals(2, resolveNextTrackIndex(repeatOne, fromAutoEnd = true))
+    assertEquals(0, resolveNextTrackIndex(repeatOne, fromAutoEnd = false))
+    assertFalse(shouldUseNativeRepeatOne(repeatOne.copy(sleepTimerMinutes = SLEEP_TIMER_AFTER_SONG)))
+    assertFalse(shouldUseNativeRepeatOne(repeatOne.copy(nextRequested = true)))
+
+    val singleLoop = PlaybackUiState(queue = listOf(q3[0]), currentIndex = 0, currentTrack = q3[0], playMode = PlayMode.REPEAT_ALL)
+    assertTrue(shouldUseNativeRepeatOne(singleLoop))
+
+    val shuffle = repeatAllEnd.copy(playMode = PlayMode.SHUFFLE)
+    assertEquals(1, resolveNextTrackIndex(shuffle, fromAutoEnd = true, preselectedShuffleIndex = 1))
+    assertTrue(isRecoverableStreamError(2001))
+    assertTrue(isRecoverableStreamError(2004))
+    assertFalse(isRecoverableStreamError(4001))
+  }
+
+  @Test fun playbackMemoryPersistsQueueProgressModeAndLongTrackPositions() {
+    val dir = java.nio.file.Files.createTempDirectory("cloudy_playback_mem_test").toFile()
+    try {
+      val file = java.io.File(dir, "playback_memory.json")
+      val store = PlaybackMemoryStore(file)
+      val tracks = List(500) { Track(id = (it + 1).toLong(), name = "T$it", durationMs = 240_000L) }
+
+      val (trimmed, trimmedIdx) = trimQueueWindow(tracks, currentIndex = 450, maxSize = 400)
+      assertEquals(400, trimmed.size)
+      assertEquals(451L, trimmed[trimmedIdx].id)
+
+      assertEquals(83_450L, sanitizeSavedPosition(83_450L, 240_000L))
+      assertEquals(0L, sanitizeSavedPosition(239_000L, 240_000L))
+
+      val longTrackKey = "bilibili:BV1test"
+      var positions = updateTrackPositions(emptyMap(), longTrackKey, positionMs = 125_000L, durationMs = 600_000L, ended = false, nowMs = 1_000L)
+      assertEquals(125_000L, resolveLongTrackResumePosition(longTrackKey, 600_000L, positions))
+      assertEquals(0L, resolveLongTrackResumePosition(longTrackKey, 200_000L, positions))
+
+      val snapshot = PlaybackMemorySnapshot(
+        queue = tracks,
+        currentIndex = 450,
+        queueSource = "playlist:99",
+        positionMs = 92_345L,
+        durationMs = 240_000L,
+        playMode = PlayMode.SHUFFLE.name,
+        trackPositions = positions,
+        updatedAtMs = 2_000L,
+      )
+      store.save(snapshot)
+      val restored = requireNotNull(store.load())
+      assertEquals(400, restored.queue.size)
+      assertEquals(451L, restored.queue[restored.currentIndex].id)
+      assertEquals(92_345L, restored.positionMs)
+      assertEquals(PlayMode.SHUFFLE, restored.resolvedPlayMode())
+      assertEquals("playlist:99", restored.queueSource)
+      assertEquals(125_000L, restored.trackPositions[longTrackKey]?.positionMs)
+
+      // Finishing a track clears its per-track resume entry.
+      positions = updateTrackPositions(positions, longTrackKey, positionMs = 600_000L, durationMs = 600_000L, ended = true, nowMs = 3_000L)
+      assertFalse(longTrackKey in positions)
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test fun externalMediaControlAndOemGuidesAreConsistent() {
+    assertEquals(MediaKeyAction.NEXT, classifyMediaKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
+    assertEquals(MediaKeyAction.PREVIOUS, classifyMediaKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+    assertEquals(MediaKeyAction.PLAY, classifyMediaKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+    assertEquals(MediaKeyAction.PAUSE, classifyMediaKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
+    assertEquals(MediaKeyAction.HEADSET_TOGGLE, classifyMediaKeyCode(android.view.KeyEvent.KEYCODE_HEADSETHOOK))
+    assertEquals(MediaKeyAction.HEADSET_TOGGLE, classifyMediaKeyCode(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+    assertEquals(MediaKeyAction.NONE, classifyMediaKeyCode(android.view.KeyEvent.KEYCODE_VOLUME_UP))
+
+    assertEquals(HeadsetMultiClickAction.TOGGLE_PLAY_PAUSE, resolveHeadsetClickAction(1))
+    assertEquals(HeadsetMultiClickAction.NEXT, resolveHeadsetClickAction(2))
+    assertEquals(HeadsetMultiClickAction.PREVIOUS, resolveHeadsetClickAction(3))
+
+    assertTrue(isExternalHardwareController("com.android.bluetooth"))
+    assertTrue(isExternalHardwareController("com.google.android.bluetooth"))
+    assertFalse(isExternalHardwareController("com.android.systemui"))
+    assertFalse(isExternalHardwareController("com.cloudy.player"))
+
+    assertEquals(DeviceOem.HONOR, detectDeviceOem("HONOR", "HONOR"))
+    assertEquals(DeviceOem.HUAWEI, detectDeviceOem("HUAWEI", "HUAWEI"))
+    assertEquals(DeviceOem.XIAOMI, detectDeviceOem("Xiaomi", "Redmi"))
+    assertEquals(DeviceOem.OPPO, detectDeviceOem("OnePlus", "OnePlus"))
+    assertEquals(DeviceOem.VIVO, detectDeviceOem("vivo", "iQOO"))
+
+    DeviceOem.entries.forEach { oem ->
+      val guides = protectionGuidesFor(oem)
+      assertTrue(guides.autoStartSteps.isNotBlank())
+      assertTrue(guides.sleepNetworkSteps.isNotBlank())
+      assertTrue(guides.dataSaverSteps.isNotBlank())
+      assertTrue(guides.recentTaskLockSteps.isNotBlank())
+    }
+  }
 }

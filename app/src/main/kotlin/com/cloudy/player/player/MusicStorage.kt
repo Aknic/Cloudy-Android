@@ -74,6 +74,8 @@ class MusicStorage(private val app: CloudyApplication) {
 
   fun sources(): DefaultDataSource.Factory {
     val httpFactory = DefaultHttpDataSource.Factory()
+      .setConnectTimeoutMs(15_000)
+      .setReadTimeoutMs(20_000)
       .setAllowCrossProtocolRedirects(true)
     val headerAware = ResolvingDataSource.Factory(httpFactory) { spec ->
       val headers = hostHeadersFor(spec.uri.host)
